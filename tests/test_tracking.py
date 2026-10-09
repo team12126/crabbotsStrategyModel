@@ -1,0 +1,90 @@
+import numpy as np
+import pytest
+
+from frctrack.config import TrackingConfig
+from frctrack.detection.infer import Detection
+from frctrack.tracking import kalman
+from frctrack.tracking.tracker import Tracker
+
+CFG = TrackingConfig()
+R = np.eye(2) * 0.05 ** 2
+
+
+def det(x, y, alliance="red", conf=0.9):
+    d = Detection(np.array([x - 0.3, y - 0.6, x + 0.3, y]), conf, alliance, 1.0)
+    d.z = np.array([x, y])
+    return d
+
+
+def measure(d):
+    return d.z, R
+
+
+def test_kalman_tracks_constant_velocity():
+    x, P = kalman.init_state(np.array([0.0, 0.0]), R, 2.0)
+    for k in range(1, 31):
+        x, P = kalman.predict(x, P, 1 / 30, 4.0)
+        x, P = kalman.update(x, P, np.array([k / 30 * 2.0, 0.0]), R)
+    assert x[2] == pytest.approx(2.0, abs=0.1) and abs(x[3]) < 0.1
+
+
+def test_update_clamps_speed():
+    x, P = kalman.init_state(np.array([0.0, 0.0]), R, 2.0)
+    x, P = kalman.predict(x, P, 0.1, 4.0)
+    x, _ = kalman.update(x, P, np.array([3.0, 0.0]), R * 1e-6, max_speed=5.0)
+    assert np.hypot(x[2], x[3]) <= 5.0 + 1e-9
+
+
+def test_mahalanobis_grows_with_distance():
+    x, P = kalman.init_state(np.array([0.0, 0.0]), R, 1.0)
+    assert kalman.mahalanobis2(x, P, np.array([0.01, 0]), R) < kalman.mahalanobis2(x, P, np.array([1.0, 0]), R)
+
+
+def test_births_are_capped_and_alliance_separated():
+    tr = Tracker(CFG, "field")
+    dets = [det(1, 1), det(3, 1), det(5, 1), det(7, 1), det(2, 5, "blue")]
+    tracks = tr.step(0.0, dets, measure)
+    red = [t for t in tracks if t.alliance == "red"]
+    blue = [t for t in tracks if t.alliance == "blue"]
+    assert all(t.born for t in red) and sum(t.born for t in blue) == 1
+    assert len(tracks) == 6
+
+
+def test_alliance_is_a_hard_constraint():
+    tr = Tracker(CFG, "field")
+    tr.step(0.0, [det(1, 1, "red")], measure)
+    tracks = tr.step(1 / 30, [det(1, 1, "blue")], measure)
+    red0 = tracks[0]
+    assert red0.is_coasting and red0.det is None
+    assert tracks[3].born and tracks[3].det is not None
+
+
+def test_physical_gate_rejects_teleport_then_accepts_after_coasting():
+    tr = Tracker(CFG, "field")
+    others = [det(1, 7), det(14, 7)]
+    tr.step(0.0, [det(1, 1), *others], measure)        # all three red slots born
+    t = 0.0
+    for _ in range(3):
+        t += 1 / 30
+        tr.step(t, others, measure)
+    t += 1 / 30
+    tracks = tr.step(t, [det(4, 1), *others], measure)   # 3 m in 0.13 s: impossible
+    assert tracks[0].is_coasting and tracks[0].det is None
+    tracks = tr.step(t + 0.7, [det(4, 1), *others], measure)  # plausible after 0.8 s of coasting
+    assert not tracks[0].is_coasting and tracks[0].det is not None
+
+
+def test_tracks_never_die_and_coast():
+    tr = Tracker(CFG, "field")
+    tr.step(0.0, [det(1, 1)], measure)
+    for k in range(1, 300):
+        tracks = tr.step(k / 30, [], measure)
+    assert tracks[0].born and tracks[0].is_coasting
+    assert np.isfinite(tracks[0].pos).all()
+
+
+def test_no_projection_means_everyone_coasts():
+    tr = Tracker(CFG, "field")
+    tr.step(0.0, [det(1, 1)], measure)
+    tracks = tr.step(1 / 30, [det(1, 1)], None)
+    assert tracks[0].is_coasting

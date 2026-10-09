@@ -1,0 +1,139 @@
+# Per-season conventions. 2025/2026 verified from pilot footage (durations from the overlay clock);
+# 2005-2024 from the season survey contact sheets (data/survey/<year>/contact_sheet.jpg).
+# 2021 had no in-person events. Only 2025/2026 have field geometry, so only they are tracked.
+2005:
+  has_alliance_bumpers: false
+  has_bumper_numbers: false
+  typical_resolution: 240
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2006:
+  has_alliance_bumpers: false
+  has_bumper_numbers: false
+  typical_resolution: 240
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2007:
+  has_alliance_bumpers: false
+  has_bumper_numbers: false
+  typical_resolution: 240
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2008:
+  has_alliance_bumpers: true
+  has_bumper_numbers: false
+  typical_resolution: 240
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2009:
+  has_alliance_bumpers: true
+  has_bumper_numbers: false
+  typical_resolution: 240
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2010:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 240
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2011:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 480
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2012:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 480
+  camera_style: broadcast_closeups
+  use: [detect_pretrain]
+2013:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect]
+2014:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect]
+2015:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect]
+2016:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect]
+2017:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2018:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2019:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2020:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2022:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2023:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2024:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: wide_elevated
+  use: [detect_pretrain, detect, ocr]
+2025:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: broadcast_composite     # FIRST overlay; switches between full view and split-screen
+  use: [detect_pretrain, detect, track, ocr]
+  auto_s: 15
+  teleop_s: 135
+  overlay_timer_roi: [0.25, 0.0, 0.5, 0.3]       # search band for the m:ss clock (layouts vary by event)
+  overlay_masks: [[0.0, 0.0, 1.0, 0.235], [0.2, 0.93, 0.6, 0.07]]   # score banner (both layouts), event title bar
+  field: fields/2025.yaml
+2026:
+  has_alliance_bumpers: true
+  has_bumper_numbers: true
+  typical_resolution: 720
+  camera_style: broadcast_composite
+  use: [detect_pretrain, detect, track, ocr]
+  auto_s: 20
+  teleop_s: 140
+  overlay_timer_roi: [0.25, 0.0, 0.5, 0.3]       # search band for the m:ss clock (layouts vary by event)
+  overlay_masks: [[0.0, 0.0, 1.0, 0.235], [0.2, 0.93, 0.6, 0.07]]   # score banner (both layouts), event title bar
+  field: fields/2026.yaml

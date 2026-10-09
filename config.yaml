@@ -1,0 +1,71 @@
+paths:
+  data: Y:/crabbotsAI/frctrack_data
+  runs: runs
+
+tba:
+  base_url: https://www.thebluealliance.com/api/v3
+  req_per_s: 4
+  max_retries: 5
+  backoff_s: 2.0
+  current_season_max_age_s: 86400
+  event_types: [0, 1, 2, 3, 4, 5]   # regional, district, district cmp, cmp division, cmp finals, district cmp division
+
+harvest:
+  years: [2005, 2026]
+  storage_budget_gb: 300
+  mode: frames_only
+  keep_full_video:
+    enabled: true
+    max_matches: 40
+    years: [2025, 2026]
+  max_matches_per_event: 6
+  playoff_share: 0.34
+  max_events_per_season: 40
+  season_weight: {min: 0.3, max: 1.0}
+  pilot: {matches: 20, year: latest}
+  sample_fps: 1.5
+  jpeg_quality: 3                   # ffmpeg -q:v (2 best .. 31 worst)
+  max_attempts: 3
+  workers: 2
+  seed: 1234
+  ytdlp:
+    format: "bv*[height=720][vcodec^=avc1]/bv*[height=720][vcodec!^=av01]/bv*[height<=1080][vcodec^=avc1]/bv*[height<=1080][vcodec!^=av01]/bv*[height<=1080]/b[height<=1080]/bv*/b"
+    limit_rate: 8M
+    sleep_s: [3, 8]
+    retries: 5
+  survey: {matches_per_season: 5, frames_per_match: 10, thumb_w: 320}
+
+quality:
+  tier_a_min_h: 720
+  tier_b_min_h: 480
+  min_sharpness: 40.0
+
+ingest:
+  camera_mode: fixed                 # fixed | moving
+  process_fps: null                  # null = native fps
+  cut_threshold: 0.45
+  clock: {read_every_s: 0.5, min_reads: 10, max_residual_s: 0.75}
+
+detection:
+  model: yolo11s.pt
+  imgsz: 1280
+  conf_low: 0.1
+  conf_high: 0.5
+  alliance_min_p: 0.8
+  epochs_pretrain: 60
+  epochs_finetune: 100
+  batch: 8
+  workers: 4
+  val_frac: 0.15
+
+tracking:
+  field:  {max_speed: 5.0, gate_margin: 0.5, q_accel: 4.0, birth_min_sep: 0.6, ambiguity_radius: 1.5, meas_sigma: 4.0}
+  pixel:  {max_speed: 900.0, gate_margin: 40.0, q_accel: 2000.0, birth_min_sep: 15.0, ambiguity_radius: 60.0, meas_sigma: 4.0}
+  mahalanobis_gate: 9.21            # chi2(2 dof, 0.99)
+  conf_high: 0.5
+  init_conf: 0.6
+  w_dist: 1.0
+  w_app: 0.5
+  embed_ema: 0.9
+  coast_velocity_tau_s: 1.0
+  smoother: rts

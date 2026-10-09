@@ -116,8 +116,9 @@ roles:
 `config/seasons.yaml` (one entry per year, user-confirmed after the survey):
 ```yaml
 2024: {has_alliance_bumpers: true, has_bumper_numbers: true, typical_resolution: 720,
-       camera_style: wide_fixed, auto_s: 15, teleop_s: 135, overlay: {timer_roi: [x, y, w, h]},
-       field: null, use: [detect, ocr]}         # field file only for 2025/2026; track requires it
+       camera_style: wide_elevated, use: [detect_pretrain, detect, ocr]}
+2026: {..., auto_s: 20, teleop_s: 140, overlay_timer_roi: [x, y, w, h],     # search band
+       overlay_masks: [[x, y, w, h], ...], field: fields/2026.yaml, use: [..., track]}
 ```
 `use` ⊆ {detect_pretrain, detect, track, ocr}; seasons lacking alliance bumpers/numbers get
 `[detect_pretrain]` only.
@@ -165,7 +166,7 @@ events(event_key PK, year, name, event_type, start_date, timezone, webcasts JSON
 matches(match_key PK, year, event_key, comp_level, set_number, match_number,
         red_teams JSON, blue_teams JSON, red_score, blue_score,
         scheduled_time, predicted_time, actual_time, post_result_time,   -- TBA unix times
-        video_id, alt_video_ids JSON, resolution_w, resolution_h, fps, duration_s,
+        video_id, video_offset_s, alt_video_ids JSON, resolution_w, resolution_h, fps, duration_s,
         selected INT, keep_video INT,
         download_status TEXT CHECK IN ('no_video','pending','downloading','frames_done','kept','failed','skipped_budget'),
         frames_extracted INT, bytes_on_disk INT,
@@ -254,12 +255,14 @@ class IdentityLocker: __init__(schedule, cfg); update(frame, t, reads: dict[int,
   after they separate the locker compares evidence for kept vs swapped identities over
   `window_s`; if swapped wins by `min_logodds`, both identities are exchanged (event `swap`).
   Every event is logged to `identity_events.jsonl`.
-- **Match clock** (`ingest/match_clock.py`). Reads the on-screen FMS overlay countdown: timer ROI
-  per season in `seasons.yaml` (`overlay.timer_roi`, normalized xywh, set from survey contact
-  sheets), digits read by a tiny glyph classifier trained on auto-cropped overlay digits. Robust
-  piecewise-linear fit of displayed time vs `video_t_s` (separate auto and teleop segments) →
-  `match_start_s` and per-frame `match_time_s` and `period` (pre/auto/teleop/post). Falls back to
-  `--match-start-s`; fails loudly if neither is available. Also used to restrict frame sampling
+- **Match clock** (`ingest/match_clock.py`). Reads the on-screen FMS overlay countdown with
+  EasyOCR (digits only) inside a per-season search band (`overlay_timer_roi`; overlay layouts
+  differ between events, so the clock is the largest `m:ss` text in the band). The display rounds
+  remaining time up and sits frozen at `auto_s` before the match and at `teleop_s` during the
+  auto→teleop pause; those values are discarded and the rest give robust medians for the auto
+  and teleop start → `match_start_s`, per-frame `match_time_s` and `period`
+  (pre/auto/pause/teleop/post). Falls back to `--match-start-s`; a video with no readable overlay
+  (e.g. fisheye on-field cameras) is not tracked. Also used to restrict frame sampling
   and training to in-match frames. TBA `actual_time`/`post_result_time` are stored for the
   (optional) livestream segmentation and for cross-checking match order.
 
@@ -314,11 +317,14 @@ python -m frctrack label-roles | train-roles
 
 ## 9. Labeling pipeline
 
-1. `sample` exports tier_a frames → user labels ~150 frames (robot_red, robot_blue, bumper) in
-   CVAT (local Docker), YOLO export into `data/labels/detect/r0/`.
-2. Rough detector → `autolabel` writes pre-annotations, ordering frames by lowest mean
-   detection confidence (and frames with alliance disagreement between robot and bumper).
-   User corrects; repeat rounds.
+1. Round r0 is bootstrapped without a human: `autolabel --round r0` runs Grounding DINO
+   ("red bumper. blue bumper. robot.") on overlapping 2x-upscaled tiles of in-match frames, drops
+   boxes inside `overlay_masks`, drops boxes that recur at the same pixel location in >25% of a
+   match's frames (static field structures under a mostly fixed camera), keeps only bumpers with a
+   clear red/blue colour, and pairs each with a containing robot box (or synthesizes one).
+2. Rough detector → `autolabel --detector ...` writes pre-annotations for later rounds, with a
+   per-frame uncertainty (`review_order.csv`, most uncertain first) so any human correction in
+   CVAT (`sample` exports frames; YOLO import/export) goes where it matters. Repeat rounds.
 3. OCR labels: run tracker on a kept video; user tags one bumper crop per track
    (`--tag TRACK_ID=TEAM`) or the locker's high-confidence lock is accepted; every crop of that
    track inherits the label. Crops near same-alliance close approaches are excluded.
