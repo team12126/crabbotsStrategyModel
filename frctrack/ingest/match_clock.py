@@ -70,30 +70,56 @@ def parse_display(text: str) -> float | None:
 
 class TimerReader:
     """Reads the overlay countdown with EasyOCR restricted to digits. `roi` is a search band:
-    overlay layouts differ between events, so the clock is the largest m:ss text found in it."""
+    overlay layouts differ between events, so the clock is the largest m:ss text found in it.
+    The clock's box is cached; the band is only rescanned when reading the cached box fails."""
 
     def __init__(self, model_dir: Path, gpu: bool = True):
         import easyocr
 
         model_dir.mkdir(parents=True, exist_ok=True)
         self._reader = easyocr.Reader(["en"], gpu=gpu, model_storage_directory=str(model_dir), verbose=False)
+        self._box: tuple[int, int, int, int] | None = None   # x1, y1, x2, y2 in frame pixels
 
-    def read(self, image: np.ndarray, roi: tuple[float, float, float, float]) -> float | None:
+    def _recognize(self, crop: np.ndarray) -> float | None:
+        res = self._reader.recognize(crop, allowlist="0123456789:", detail=1)
+        if not res:
+            return None
+        _, text, conf = max(res, key=lambda r: r[2])
+        return parse_display(text.replace(" ", "")) if conf > 0.5 and ":" in text else None
+
+    def read(self, image: np.ndarray, rois) -> float | None:
+        """`rois`: search bands (normalized x, y, w, h); the first band with a clock wins."""
         import cv2
 
+        if self._box is not None:
+            x1, y1, x2, y2 = self._box
+            d = self._recognize(cv2.resize(image[y1:y2, x1:x2], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
+            if d is not None:
+                return d
         h, w = image.shape[:2]
-        x, y, rw, rh = roi
-        crop = image[int(y * h):int((y + rh) * h), int(x * w):int((x + rw) * w)]
-        if crop.size == 0:
-            return None
-        crop = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        best = None
-        for box, text, conf in self._reader.readtext(crop, allowlist="0123456789:", detail=1):
-            d = parse_display(text.replace(" ", ""))
-            height = box[2][1] - box[0][1]
-            if d is not None and conf > 0.5 and ":" in text and (best is None or height > best[0]):
-                best = (height, d)
-        return None if best is None else best[1]
+        for x, y, rw, rh in rois:
+            ox, oy = int(x * w), int(y * h)
+            crop = image[oy:int((y + rh) * h), ox:int((x + rw) * w)]
+            if crop.size == 0:
+                continue
+            crop = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            best = None
+            for box, text, conf in self._reader.readtext(crop, allowlist="0123456789:", detail=1):
+                d = parse_display(text.replace(" ", ""))
+                height = box[2][1] - box[0][1]
+                if d is not None and conf > 0.5 and ":" in text and (best is None or height > best[0]):
+                    best = (height, d, box)
+            if best is None:
+                continue
+            (bx1, by1), (bx2, by2) = best[2][0], best[2][2]
+            pad = 0.15 * (by2 - by1)
+            self._box = (max(0, int(ox + (bx1 - pad) / 2)), max(0, int(oy + (by1 - pad) / 2)),
+                         min(w, int(ox + (bx2 + pad) / 2)), min(h, int(oy + (by2 + pad) / 2)))
+            return best[1]
+        return None
+
+    def reset(self) -> None:
+        self._box = None
 
 
 def estimate_clock(reads: list[tuple[float, float]], season: SeasonConfig, cfg: ClockConfig) -> MatchClock:
@@ -121,8 +147,9 @@ def estimate_clock(reads: list[tuple[float, float]], season: SeasonConfig, cfg: 
 
 
 def read_clock(video: Path, season: SeasonConfig, cfg: ClockConfig, reader: TimerReader) -> MatchClock:
-    if season.overlay_timer_roi is None:
-        raise ClockError("no overlay timer ROI configured for this season")
+    if not season.overlay_timer_rois:
+        raise ClockError("no overlay timer search bands configured for this season")
     vr = VideoReader(video, process_fps=1.0 / cfg.read_every_s)
-    reads = [(f.t_s, d) for f in vr if (d := reader.read(f.image, season.overlay_timer_roi)) is not None]
+    reader.reset()
+    reads = [(f.t_s, d) for f in vr if (d := reader.read(f.image, season.overlay_timer_rois)) is not None]
     return estimate_clock(reads, season, cfg)

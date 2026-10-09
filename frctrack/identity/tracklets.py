@@ -1,0 +1,279 @@
+"""Offline identity assignment over tracklets.
+
+The online locker decides identities causally, so after a tracker switch it shows the old team until
+enough contradicting reads arrive. A match is processed offline, so final identities are instead
+decided per tracklet with all of its reads, before and after:
+
+* each track is split where its robot may have changed: when a same-alliance proximity episode
+  begins and ends, when it is re-acquired/released, where a coast begins and ends, and where its
+  reads change team (evidence change point);
+* per alliance an exact 0/1 program assigns each tracklet a team or "unassigned", maximising read
+  evidence plus a continuity bonus for keeping the team across a split, subject to concurrent
+  tracklets having distinct teams (scipy milp). Leaving a tracklet unassigned costs per matched
+  frame, so only coast-only (or duplicate) pieces stay unassigned;
+* unassigned pieces then inherit the neighbouring team of their track when no other track shows it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.optimize import LinearConstraint, milp
+from scipy.sparse import lil_matrix
+
+from frctrack.config import IdentityConfig
+
+
+@dataclass
+class Tracklet:
+    tid: int
+    alliance: str
+    f0: int                      # first row of the per-frame table
+    f1: int                      # last row, inclusive
+    evidence: np.ndarray         # summed log-probabilities over the alliance's teams
+    n_reads: int = 0
+    n_matched: int = 0
+    prev: int | None = None      # index of the preceding tracklet of the same track
+    cont_bonus: float = 0.0      # continuity bonus for keeping prev's team
+    team_idx: int | None = None  # None = unassigned
+    margin: float = 0.0
+    confidence: float = 0.0      # posterior of the assigned team from this tracklet's reads
+    locked: bool = False         # decided with posterior >= lock_p from >= lock_min_reads reads
+    reads: list = field(default_factory=list)   # (row, clipped log-probs) of accepted reads
+
+
+@dataclass
+class TrackLog:
+    """Per processed frame (row r) and track: born, matched, position, re-acquisition flags, reads."""
+    n_frames: int
+    born: np.ndarray             # (F, 6) bool
+    matched: np.ndarray          # (F, 6) bool
+    pos: np.ndarray              # (F, 6, 2)
+    reacquired: np.ndarray       # (F, 6) bool: re-acquired or released this frame
+    jumped: np.ndarray | None = None   # (F, 6) bool: measurement far from the prediction
+    reads: list[tuple[int, int, np.ndarray, float]] = field(default_factory=list)   # (row, tid, probs, quality)
+
+
+def _long_coasts(coasting: np.ndarray, min_len: int) -> np.ndarray:
+    """Mark rows inside runs of >= min_len consecutive coasting rows."""
+    out = np.zeros(len(coasting), bool)
+    start = None
+    for r, c in enumerate(list(coasting) + [False]):
+        if c and start is None:
+            start = r
+        elif not c and start is not None:
+            if r - start >= min_len:
+                out[start:r] = True
+            start = None
+    return out
+
+
+def build_tracklets(log: TrackLog, cfg: IdentityConfig, fps: float, coast_split_s: float = 0.3) -> list[Tracklet]:
+    prox = cfg.swap_check.proximity_m
+    out: list[Tracklet] = []
+    for tid in range(6):
+        alliance = "red" if tid < 3 else "blue"
+        mates = [j for j in range(6) if j != tid and (j < 3) == (tid < 3)]
+        long_coast = _long_coasts(log.born[:, tid] & ~log.matched[:, tid], max(1, int(coast_split_s * fps)))
+        jumped = log.jumped[:, tid] if log.jumped is not None else np.zeros(log.n_frames, bool)
+        cur, last_idx = None, None
+        in_prox = in_coast = False
+        for r in range(log.n_frames):
+            if not log.born[r, tid]:
+                continue
+            near = any(log.born[r, j] and np.linalg.norm(log.pos[r, tid] - log.pos[r, j]) < prox for j in mates)
+            split = cur is None or bool(log.reacquired[r, tid]) or near != in_prox or bool(long_coast[r]) != in_coast                 or bool(jumped[r])
+            bonus = 0.0
+            if cur is not None and split:
+                # Prior log-odds that the robot did NOT change at this boundary.
+                if log.reacquired[r, tid]:
+                    bonus = cfg.continuity_reacquire
+                elif near != in_prox or jumped[r]:
+                    bonus = cfg.continuity_contact
+                else:
+                    bonus = cfg.continuity_coast
+            in_prox, in_coast = near, bool(long_coast[r])
+            if split:
+                cur = Tracklet(tid, alliance, r, r, np.zeros(3), prev=last_idx, cont_bonus=bonus)
+                out.append(cur)
+                last_idx = len(out) - 1
+            cur.f1 = r
+            cur.n_matched += int(log.matched[r, tid])
+    _attach_reads(out, log, cfg)
+    return _split_on_evidence(out, cfg)
+
+
+def _attach_reads(tracklets: list[Tracklet], log: TrackLog, cfg: IdentityConfig) -> None:
+    index = {}
+    for k, tl in enumerate(tracklets):
+        tl.evidence[:] = 0
+        tl.n_reads = 0
+        tl.reads = []
+        for r in range(tl.f0, tl.f1 + 1):
+            index[(r, tl.tid)] = k
+    for r, tid, p, q in log.reads:
+        k = index.get((r, tid))
+        if k is not None and q >= cfg.ocr_min_quality:
+            lp = np.maximum(np.log(np.clip(p, 1e-12, 1.0)), cfg.log_p_floor)
+            tracklets[k].evidence += lp
+            tracklets[k].n_reads += 1
+            tracklets[k].reads.append((r, lp))
+
+
+def _split_on_evidence(tracklets: list[Tracklet], cfg: IdentityConfig) -> list[Tracklet]:
+    """Split a tracklet where its reads switch team (a tracker switch the geometric rules missed):
+    the best split must gain >= cfg.evidence_split_logodds over one team for the whole piece, with
+    >= cfg.evidence_split_min_reads reads on each side. Applied recursively."""
+    pieces_of = [_split_one(tl, cfg) for tl in tracklets]
+    out: list[Tracklet] = []
+    first, last = [], []
+    for pieces in pieces_of:
+        first.append(len(out))
+        out.extend(pieces)
+        last.append(len(out) - 1)
+    for k, pieces in enumerate(pieces_of):
+        prev = tracklets[k].prev
+        pieces[0].prev = last[prev] if prev is not None else None
+        for i in range(1, len(pieces)):
+            pieces[i].prev = first[k] + i - 1
+    return out
+
+
+def _split_one(tl: Tracklet, cfg: IdentityConfig) -> list[Tracklet]:
+    m = cfg.evidence_split_min_reads
+    if len(tl.reads) < 2 * m:
+        return [tl]
+    lps = np.array([lp for _, lp in tl.reads])
+    cum = np.cumsum(lps, axis=0)
+    total = cum[-1]
+    best_gain, best_i = 0.0, None
+    for i in range(m, len(lps) - m + 1):
+        left, right = cum[i - 1], total - cum[i - 1]
+        gain = left.max() + right.max() - total.max()
+        if int(left.argmax()) != int(right.argmax()) and gain > best_gain:
+            best_gain, best_i = gain, i
+    if best_i is None or best_gain < cfg.evidence_split_logodds:
+        return [tl]
+    r_split = tl.reads[best_i][0]
+    a = Tracklet(tl.tid, tl.alliance, tl.f0, r_split - 1, lps[:best_i].sum(axis=0), best_i, prev=tl.prev,
+                 cont_bonus=tl.cont_bonus)
+    b = Tracklet(tl.tid, tl.alliance, r_split, tl.f1, lps[best_i:].sum(axis=0), len(lps) - best_i,
+                 cont_bonus=cfg.evidence_split_continuity)
+    a.reads, b.reads = tl.reads[:best_i], tl.reads[best_i:]
+    frac = (r_split - tl.f0) / max(1, tl.f1 - tl.f0 + 1)
+    a.n_matched = int(round(tl.n_matched * frac))
+    b.n_matched = tl.n_matched - a.n_matched
+    return _split_one(a, cfg) + _split_one(b, cfg)
+
+
+def assign(tracklets: list[Tracklet], unassigned_cost: float = 1.0, lock_p: float = 0.95,
+           lock_min_reads: int = 5) -> None:
+    """Exact per-alliance assignment (in place). Variables: x[k, j] = tracklet k has team j (j = 3:
+    unassigned, costing `unassigned_cost` per matched frame); y[l, j] = link l (tracklet and its
+    predecessor) keeps team j and earns the continuity bonus."""
+    for alliance in ("red", "blue"):
+        ks = [k for k, t in enumerate(tracklets) if t.alliance == alliance]
+        if not ks:
+            continue
+        local = {k: i for i, k in enumerate(ks)}
+        # A continuity bonus only where one side has reads: chains without any evidence stay unassigned.
+        links = [(local[k], local[tracklets[k].prev], tracklets[k].cont_bonus) for k in ks
+                 if tracklets[k].prev is not None and tracklets[k].prev in local
+                 and (tracklets[k].n_reads or tracklets[tracklets[k].prev].n_reads)]
+        nx, ny = 4 * len(ks), 3 * len(links)
+        c = np.zeros(nx + ny)
+        for i, k in enumerate(ks):
+            t = tracklets[k]
+            if t.n_reads:
+                c[4 * i:4 * i + 3] = -t.evidence
+                c[4 * i + 3] = unassigned_cost * t.n_matched
+            else:
+                # No reads: a team only through continuity with neighbours that have evidence
+                # (strictly positive cost, so ties go to "unassigned").
+                c[4 * i:4 * i + 3] = 0.01 * (t.n_matched + 1)
+                c[4 * i + 3] = 0.0
+        for li, (_, _, bonus) in enumerate(links):
+            c[nx + 3 * li:nx + 3 * li + 3] = -bonus
+        constraints = []
+        a1 = lil_matrix((len(ks), nx + ny))
+        for i in range(len(ks)):
+            a1[i, 4 * i:4 * i + 4] = 1
+        constraints.append(LinearConstraint(a1.tocsr(), 1, 1))
+        cliques = []
+        for f in sorted({tracklets[k].f0 for k in ks}):
+            active = tuple(sorted(local[k] for k in ks if tracklets[k].f0 <= f <= tracklets[k].f1))
+            if len(active) > 1 and active not in cliques:
+                cliques.append(active)
+        if cliques:
+            a2 = lil_matrix((3 * len(cliques), nx + ny))
+            for ci, active in enumerate(cliques):
+                for j in range(3):
+                    for i in active:
+                        a2[3 * ci + j, 4 * i + j] = 1
+            constraints.append(LinearConstraint(a2.tocsr(), 0, 1))
+        if links:
+            a3 = lil_matrix((6 * len(links), nx + ny))
+            for li, (i, ip, _) in enumerate(links):
+                for j in range(3):
+                    a3[6 * li + 2 * j, nx + 3 * li + j] = 1
+                    a3[6 * li + 2 * j, 4 * i + j] = -1
+                    a3[6 * li + 2 * j + 1, nx + 3 * li + j] = 1
+                    a3[6 * li + 2 * j + 1, 4 * ip + j] = -1
+            constraints.append(LinearConstraint(a3.tocsr(), -np.inf, 0))
+        res = milp(c, constraints=constraints, integrality=np.ones(nx + ny), bounds=(0, 1))
+        if res.x is None:
+            raise RuntimeError(f"identity assignment failed for {alliance}: {res.message}")
+        x = res.x[:nx].reshape(-1, 4)
+        for i, k in enumerate(ks):
+            j = int(np.argmax(x[i]))
+            e = tracklets[k].evidence
+            tl = tracklets[k]
+            tl.team_idx = None if j == 3 else j
+            if j < 3 and tl.n_reads:
+                tl.margin = float(e[j] - np.max(np.delete(e, j)))
+                p = np.exp(e - e.max())
+                tl.confidence = float(p[j] / p.sum())
+                tl.locked = tl.confidence >= lock_p and tl.n_reads >= lock_min_reads
+        _fill_unassigned(ks, tracklets)
+
+
+def _fill_unassigned(ks: list[int], tracklets: list[Tracklet], contradiction: float = 3.0) -> None:
+    """Pieces without reads (typically coasts) take their track's neighbouring team, propagated along
+    the track's chain: forward in time from the previous piece, then backward from the next one.
+    Only teams backed by reads (confidence > 0) propagate; a piece is not filled when another
+    tracklet shows that team at the same time or its own reads contradict it."""
+    nxt = {tracklets[k].prev: k for k in ks if tracklets[k].prev is not None}
+
+    def take(k: int, src: Tracklet) -> None:
+        t = tracklets[k]
+        j = src.team_idx
+        if j is None or src.confidence <= 0:
+            return
+        if t.team_idx is not None:
+            if t.team_idx == j and t.n_reads == 0 and t.confidence <= 0:
+                t.confidence, t.locked = src.confidence, src.locked    # MILP continuity piece: inherit trust
+            return
+        if t.n_reads and t.evidence.max() - t.evidence[j] > contradiction:
+            return
+        if any(o != k and tracklets[o].team_idx == j and tracklets[o].f0 <= t.f1 and t.f0 <= tracklets[o].f1 for o in ks):
+            return
+        t.team_idx, t.confidence, t.locked = j, src.confidence, src.locked
+
+    for k in sorted(ks, key=lambda k: tracklets[k].f0):
+        if tracklets[k].prev is not None:
+            take(k, tracklets[tracklets[k].prev])
+    for k in sorted(ks, key=lambda k: -tracklets[k].f0):
+        if k in nxt:
+            take(k, tracklets[nxt[k]])
+
+
+def frame_identities(tracklets: list[Tracklet], n_frames: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(F, 6) team index (-1 = unborn or unassigned), (F, 6) confidence, (F, 6) locked."""
+    team = np.full((n_frames, 6), -1)
+    conf = np.zeros((n_frames, 6))
+    locked = np.zeros((n_frames, 6), bool)
+    for tl in tracklets:
+        team[tl.f0:tl.f1 + 1, tl.tid] = -1 if tl.team_idx is None else tl.team_idx
+        conf[tl.f0:tl.f1 + 1, tl.tid] = tl.confidence
+        locked[tl.f0:tl.f1 + 1, tl.tid] = tl.locked
+    return team, conf, locked

@@ -1,0 +1,46 @@
+"""All analytics for one run: field map replays, interactions, roles -> runs/<match_key>/analytics/."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from frctrack.analytics import field_map, interactions, roles
+from frctrack.calibration.field import Field
+from frctrack.config import Config
+
+
+def analyze(cfg: Config, field: Field, run_dir: Path, render_mp4: bool = True) -> dict:
+    tracks = pd.read_parquet(run_dir / "tracks.parquet")
+    meta = json.loads((run_dir / "run_meta.json").read_text())
+    out = run_dir / "analytics"
+    out.mkdir(exist_ok=True)
+    match = meta["match_key"]
+    a = cfg.analytics
+    if tracks.dropna(subset=["team", "x_m"]).empty:
+        return {"skipped": "no identified robots (no OCR reads)"}
+    tl = interactions.resample(tracks, a.hz)
+    inter = interactions.proximity_events(tl, a, same_alliance=False)
+    traffic = interactions.proximity_events(tl, a, same_alliance=True)
+    inter.to_csv(out / "interactions.csv", index=False)
+    traffic.to_csv(out / "traffic.csv", index=False)
+    interactions.pair_matrix(inter, meta["schedule"]["red"], meta["schedule"]["blue"]).to_csv(out / "pair_matrix.csv")
+    interactions.heatmap(inter, field, out / "interaction_heatmap.png", a.kde_bandwidth_m, f"{match}: interaction hotspots")
+    feats = roles.window_features(tl, field, inter, cfg.roles)
+    model = cfg.data / "models" / "roles" / cfg.roles.model / "model.txt"
+    if len(feats):
+        feats["role_v1"] = roles.v1_predict(feats, cfg.roles)
+        feats["role"] = roles.v2_predict(feats, cfg.roles, model) if model.exists() else feats["role_v1"]
+        feats.insert(0, "match_key", match)
+        feats.to_csv(out / "roles.csv", index=False)
+        roles.summarize(feats).to_csv(out / "roles_summary.csv", index=False)
+        roles.timeline_png(feats, out / "roles_timeline.png", f"{match}: roles ({'v2' if model.exists() else 'v1'})")
+    events = [{"t0": e.start_s, "t1": e.end_s, "a": e.team_a, "b": e.team_b, "x": e.mid_x, "y": e.mid_y}
+              for e in inter.itertuples()]
+    field_map.replay_html(tl, field, out / "field_map.html", match, a.trail_s, events)
+    if render_mp4:
+        field_map.replay_mp4(tl, field, out / "field_map.mp4", a.trail_s, match)
+    return {"interactions": len(inter), "likely_contact": int(inter["likely_contact"].sum()) if len(inter) else 0,
+            "traffic": len(traffic), "role_windows": len(feats),
+            "roles_model": "v2" if model.exists() else "v1"}

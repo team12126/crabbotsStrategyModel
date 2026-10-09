@@ -26,12 +26,14 @@ harvest:
   sample_fps: 1.5
   jpeg_quality: 3                   # ffmpeg -q:v (2 best .. 31 worst)
   max_attempts: 3
-  workers: 2
+  workers: 1
+  bot_cooldown_s: 1800               # YouTube "confirm you're not a bot": pause, doubling up to the max
+  bot_cooldown_max_s: 7200
   seed: 1234
   ytdlp:
     format: "bv*[height=720][vcodec^=avc1]/bv*[height=720][vcodec!^=av01]/bv*[height<=1080][vcodec^=avc1]/bv*[height<=1080][vcodec!^=av01]/bv*[height<=1080]/b[height<=1080]/bv*/b"
     limit_rate: 8M
-    sleep_s: [3, 8]
+    sleep_s: [8, 20]
     retries: 5
   survey: {matches_per_season: 5, frames_per_match: 10, thumb_w: 320}
 
@@ -42,12 +44,22 @@ quality:
 
 ingest:
   camera_mode: fixed                 # fixed | moving
-  process_fps: null                  # null = native fps
+  process_fps: 30                    # cap processing rate (60 fps uploads are subsampled); null = native
   cut_threshold: 0.45
   clock: {read_every_s: 0.5, min_reads: 10, max_residual_s: 0.75}
 
+calibration:
+  recalib_every_n: 5                 # moving camera: re-register to the reference view every N frames (and on cuts)
+  fixed_every_n: 30                  # fixed camera: re-register every N frames (and on cuts)
+  smoothing_alpha: 0.3               # EMA weight of a new registration (same reference, no cut)
+  min_inliers: 40                    # SIFT RANSAC inliers needed to trust a registration
+  ransac_reproj_px: 4.0
+  max_reproj_px: 8.0
+  field_margin_m: 0.5                # projected points further outside the field are rejected
+
 detection:
-  model: yolo11s.pt
+  weights: v1                        # data/models/detector/<weights>/best.pt used by run/autolabel
+  model: yolo11s.pt                  # base checkpoint for training
   imgsz: 1280
   conf_low: 0.1
   conf_high: 0.5
@@ -55,12 +67,12 @@ detection:
   epochs_pretrain: 60
   epochs_finetune: 100
   batch: 8
-  workers: 4
+  workers: 2                         # DataLoader processes (each ~2 GB commit; the pagefile lives on C:)
   val_frac: 0.15
 
 tracking:
-  field:  {max_speed: 5.0, gate_margin: 0.5, q_accel: 4.0, birth_min_sep: 0.6, ambiguity_radius: 1.5, meas_sigma: 4.0}
-  pixel:  {max_speed: 900.0, gate_margin: 40.0, q_accel: 2000.0, birth_min_sep: 15.0, ambiguity_radius: 60.0, meas_sigma: 4.0}
+  field:  {max_speed: 5.0, gate_margin: 0.5, q_accel: 4.0, birth_min_sep: 0.6, ambiguity_radius: 1.5, meas_sigma: 4.0, jump: 0.5}
+  pixel:  {max_speed: 900.0, gate_margin: 40.0, q_accel: 2000.0, birth_min_sep: 15.0, ambiguity_radius: 60.0, meas_sigma: 4.0, jump: 40.0}
   mahalanobis_gate: 9.21            # chi2(2 dof, 0.99)
   conf_high: 0.5
   init_conf: 0.6
@@ -68,4 +80,49 @@ tracking:
   w_app: 0.5
   embed_ema: 0.9
   coast_velocity_tau_s: 1.0
+  recent_s: 0.15                     # matching cascade: tracks matched within this pick detections first
+  orphan_s: 0.3                      # an unclaimed confident detection this long re-acquires a duplicated track
+  dup_s: 0.5                         # two tracks overlapping this long: the staler one is released
+  lost_s: 0.5                        # a track unmatched this long may re-acquire an unclaimed robot of its alliance
   smoother: rts
+
+identity:
+  ocr_model: v1                      # data/models/ocr/<name>/best.pt
+  bumper_min_px: 8                   # bumper boxes shorter than this are not read
+  crop_every_n: 3                    # save every n-th bumper crop (OCR training data)
+  ocr_min_quality: 0.5               # reads below this OCR quality are ignored
+  log_p_floor: -4.0                  # one bad read can cost at most this much evidence
+  lock_p: 0.95                       # posterior needed to lock
+  lock_margin_logodds: 3.0           # evidence margin over the runner-up
+  lock_min_reads: 5                  # reads agreeing with the assignment
+  lock_by_elimination: true          # 2 of 3 locked -> the third (born) track locks
+  unlock_logodds: 8.0                # CUSUM alarm level on contradicting log-odds
+  unlock_min_reads: 4                # contradicting reads since the change point
+  unlock_window_s: 4.0
+  swap_check: {proximity_m: 1.5, window_s: 3.0, min_logodds: 4.0}   # post-contact kept-vs-swapped test
+  continuity_contact: 2.0            # offline tracklets: prior log-odds that a robot did not change across a contact
+  continuity_coast: 2.0              # ... across a coast longer than 1 s
+  continuity_reacquire: 0.0          # ... across a re-acquisition
+  evidence_split_logodds: 9.0        # offline: split a tracklet where its reads switch team by this much
+  evidence_split_min_reads: 4        # ... with at least this many reads on each side
+  evidence_split_continuity: 0.0     # prior across such a split
+
+analytics:
+  hz: 10                             # tracks are resampled to this rate for analytics and the field map
+  trail_s: 3.0                       # field map trail length
+  interaction_distance_m: 1.2        # opposite-alliance robots this close ...
+  interaction_min_s: 0.5             # ... for at least this long form an interaction
+  interaction_gap_s: 0.3             # gaps up to this are bridged
+  contact_speed_drop: 0.5            # likely_contact: a robot's speed falls below (1-x) x its mean in the 1 s before
+  traffic_distance_m: 1.2            # same-alliance proximity (logged as traffic)
+  kde_bandwidth_m: 0.6               # heatmap kernel bandwidth
+
+roles:
+  window_s: 5.0                      # sliding windows of this length ...
+  overlap: 0.5                       # ... with this overlap
+  idle_speed_mps: 0.3                # mean speed below this -> idle (v1)
+  model: v2                          # data/models/roles/<name>/model.txt; v1 rules are used when absent
+  weights:                           # v1: score[role] = sum(weight * normalised feature); argmax
+    offensive: {own_scoring_frac: 2.0, cyclicity: 1.5, source_frac: 1.0, opp_half_frac: -1.0, pursuit: -1.0, opp_proximity: -0.5}
+    defensive: {opp_half_frac: 1.5, opp_scoring_frac: 1.5, pursuit: 2.0, opp_proximity: 1.5, interactions_initiated: 1.0, own_scoring_frac: -1.0}
+    support: {source_frac: 1.0, own_half_frac: 1.0, teammate_proximity: 1.0, cyclicity: -0.5, own_scoring_frac: -0.5, pursuit: -0.5}

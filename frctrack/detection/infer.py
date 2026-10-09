@@ -76,17 +76,55 @@ def assemble(image: np.ndarray, boxes: np.ndarray, confs: np.ndarray, classes: n
     return dets
 
 
+class StaticFilter:
+    """Drops detections that sit at the same pixel location (IoU > iou) in >= `frac` of the last
+    `window_s` seconds: with a fixed broadcast camera these are field structures (hub signs, ramps).
+    A robot parked that long is dropped too; its track then coasts in place."""
+
+    def __init__(self, window_s: float = 10.0, every_s: float = 0.5, frac: float = 0.9, iou: float = 0.7):
+        from collections import deque
+
+        self.window_s, self.every_s, self.frac, self.iou = window_s, every_s, frac, iou
+        self.history: deque = deque()          # (t, [boxes])
+        self._last = -1e9
+
+    def __call__(self, t: float, dets: list[Detection], cut: bool = False) -> list[Detection]:
+        if cut:
+            self.history.clear()
+        while self.history and t - self.history[0][0] > self.window_s:
+            self.history.popleft()
+        n = len(self.history)
+        full = n and t - self.history[0][0] >= 0.8 * self.window_s
+        keep = []
+        for d in dets:
+            hits = sum(any(_iou(d.xyxy, b) > self.iou for b in boxes) for _, boxes in self.history)
+            if not (full and hits >= self.frac * n):
+                keep.append(d)
+        if t - self._last >= self.every_s:
+            self.history.append((t, [d.xyxy.copy() for d in dets]))
+            self._last = t
+        return keep
+
+
+def _iou(a: np.ndarray, b: np.ndarray) -> float:
+    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
 class Detector:
-    def __init__(self, weights: Path, cfg: DetectionConfig, device: int | str = 0):
+    def __init__(self, weights: Path, cfg: DetectionConfig, device: int | str = 0, augment: bool = False):
         from ultralytics import YOLO
 
         self.model = YOLO(str(weights))
         self.cfg = cfg
         self.device = device
+        self.augment = augment            # test-time augmentation (flip + scales): slower, higher recall
 
     def raw(self, images: list[np.ndarray]):
         return self.model.predict(images, imgsz=self.cfg.imgsz, conf=self.cfg.conf_low, agnostic_nms=True,
-                                  device=self.device, half=True, verbose=False)
+                                  device=self.device, verbose=False, augment=self.augment)
 
     def __call__(self, images: list[np.ndarray]) -> list[list[Detection]]:
         out = []

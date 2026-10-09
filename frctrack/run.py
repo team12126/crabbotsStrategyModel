@@ -1,0 +1,275 @@
+"""End-to-end processing of one match video into runs/<match_key>/."""
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+
+from frctrack.calibration.field import Field
+from frctrack.calibration.reference import ReferenceCalibrator, load_references
+from frctrack.config import Config, SeasonConfig
+from frctrack.detection.autolabel import in_masks
+from frctrack.detection.infer import Detector, StaticFilter
+from frctrack.detection.train_detector import detector_weights
+from frctrack.identity.locker import IdentityLocker
+from frctrack.identity.ocr import OcrModel
+from frctrack.identity.schedule import MatchSchedule
+from frctrack.identity.tracklets import TrackLog, assign, build_tracklets, frame_identities
+from frctrack.ingest.cuts import CutDetector
+from frctrack.ingest.match_clock import ClockError, MatchClock, TimerReader, read_clock
+from frctrack.ingest.video import VideoReader
+from frctrack.output.render import render_video
+from frctrack.output.writer import write_tracks
+from frctrack.tracking.reid import hsv_embedding
+from frctrack.tracking.smoother import rts_smooth
+from frctrack.tracking.tracker import Tracker
+
+log = logging.getLogger(__name__)
+BATCH = 8
+
+
+def match_clock(cfg: Config, season: SeasonConfig, video: Path, match_start_s: float | None) -> MatchClock:
+    if match_start_s is not None:
+        return MatchClock.from_start(match_start_s, season)
+    try:
+        return read_clock(video, season, cfg.ingest.clock, TimerReader(cfg.data / ".cache" / "easyocr"))
+    except ClockError as e:
+        raise SystemExit(f"cannot read the match clock ({e}); pass --match-start-s") from e
+
+
+def bumper_crop(image: np.ndarray, xyxy: np.ndarray, face: float = 0.55) -> np.ndarray:
+    """The bumper's near face: from an elevated camera the bumper box spans the whole robot
+    footprint and the team number is printed on the side facing the camera, i.e. the bottom
+    `face` fraction of the box."""
+    x1, y1, x2, y2 = xyxy
+    top = y2 - face * (y2 - y1)
+    px, py = 0.04 * (x2 - x1), 0.1 * (y2 - top)
+    h, w = image.shape[:2]
+    return image[max(0, int(top - py)):min(h, int(y2 + py)), max(0, int(x1 - px)):min(w, int(x2 + px))]
+
+
+def _batches(reader: VideoReader):
+    batch = []
+    for f in reader:
+        batch.append(f)
+        if len(batch) == BATCH:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
+def _git_sha() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                              cwd=Path(__file__).resolve().parent).stdout.strip()
+    except OSError:
+        return ""
+
+
+def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: MatchSchedule, video: Path,
+              out_dir: Path, match_start_s: float | None = None, render: bool = True,
+              save_crops: bool = False, detector_name: str | None = None) -> dict:
+    """Detect, track and identify the 6 robots of one match. Positions are field metres when the
+    event has calibration references (data/calib/<event_key>/), else pixels."""
+    t_start = time.time()
+    match_key = schedule.match_key
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clock = match_clock(cfg, season, video, match_start_s)
+    log.info("match clock: start %.2fs, teleop %.2fs", clock.auto_start_s, clock.teleop_start_s)
+    reader = VideoReader(video, cfg.ingest.process_fps, t_from=max(0.0, clock.auto_start_s - 1.0),
+                         t_to=clock.end_s + 1.0)
+    refs = load_references(cfg.data, match_key.split("_")[0]) if field is not None else []
+    space = "field" if refs else "pixel"
+    if space == "pixel":
+        log.warning("no calibration for %s: tracking in pixel space", match_key)
+    calibrator = ReferenceCalibrator(refs, cfg.calibration, season.overlay_masks,
+                                     moving=cfg.ingest.camera_mode == "moving") if refs else None
+    cuts = CutDetector(cfg.ingest.cut_threshold)
+    static = StaticFilter()
+    det_w = detector_weights(cfg, detector_name)
+    detector = Detector(det_w, cfg.detection)
+    ocr_w = cfg.data / "models" / "ocr" / cfg.identity.ocr_model / "best.pt"
+    ocr = OcrModel(ocr_w) if ocr_w.exists() else None
+    if ocr is None:
+        log.warning("no OCR model at %s: identities cannot be read", ocr_w)
+    tracker = Tracker(cfg.tracking, space)
+    locker = IdentityLocker(schedule, cfg.identity)
+    sc = cfg.tracking.field if space == "field" else cfg.tracking.pixel
+    R_px = np.eye(2) * cfg.tracking.pixel.meas_sigma ** 2
+    margin = cfg.calibration.field_margin_m
+    crops_dir = cfg.data / "crops" / match_key[:4] / match_key
+    if save_crops:
+        import shutil
+
+        shutil.rmtree(crops_dir, ignore_errors=True)     # crops of an earlier run of this match
+    rows, crop_rows, calib_rows = [], [], []
+    tl_born, tl_matched, tl_pos, tl_reacq, tl_jump, tl_reads = [], [], [], [], [], []
+    meas_z, meas_R, times = [], [], []
+    calib_ok = 0
+    for frames in _batches(reader):
+        for frame, dets in zip(frames, detector([f.image for f in frames])):
+            r = len(times)
+            dets = [d for d in dets if not in_masks(d.xyxy, reader.size, season.overlay_masks)]
+            for d in dets:
+                d.embedding = hsv_embedding(frame.image, d.xyxy, d.bumper_xyxy)
+            cut = cuts(frame.image)
+            dets = static(frame.t_s, dets, cut)
+            calib = None
+            if calibrator is None:
+                measure = lambda d: (d.ground_px, R_px)  # noqa: E731
+            else:
+                calib = calibrator.update(frame.image, cut)
+                calib_ok += calib.valid
+                measure = _field_measure(calib, field, sc.meas_sigma, margin) if calib.valid else None
+                if calib.valid and (cut or r % cfg.calibration.fixed_every_n == 0):
+                    calib_rows.append({"frame": frame.idx, "ref": calib.ref.name, "M": calib.floor.M.round(6).tolist()})
+            tracks = tracker.step(frame.t_s, dets, measure)
+            mt = clock.match_time(frame.t_s)
+            # Bumper OCR, constrained to each track's alliance.
+            reads, crops, cands, tids = {}, [], [], []
+            for tr in tracks:
+                b = tr.det.bumper_xyxy if tr.det is not None else None
+                if b is not None and b[3] - b[1] >= cfg.identity.bumper_min_px:
+                    crops.append(bumper_crop(frame.image, b))
+                    cands.append(schedule.teams(tr.alliance))
+                    tids.append(tr.track_id)
+            if ocr is not None and crops:
+                for tid, res in zip(tids, ocr.score_batch(crops, cands)):
+                    reads[tid] = res
+                    tl_reads.append((r, tid, *res))
+            if save_crops and r % cfg.identity.crop_every_n == 0:
+                for tid, crop in zip(tids, crops):
+                    p = crops_dir / f"{tid}" / f"{frame.idx:06d}.jpg"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    cv2.imwrite(str(p), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                    crop_rows.append({"row": r, "frame": frame.idx, "track_id": tid,
+                                      "crop_path": str(p.relative_to(cfg.data)), "quality": reads.get(tid, (None, np.nan))[1]})
+            locker.update(r, mt, reads, {tr.track_id: tr.pos.copy() if tr.born else None for tr in tracks})
+            times.append(frame.t_s)
+            tl_born.append([tr.born for tr in tracks])
+            tl_matched.append([tr.det is not None for tr in tracks])
+            tl_pos.append([tr.pos.copy() for tr in tracks])
+            tl_reacq.append([tr.reacquired_t == frame.t_s or tr.released for tr in tracks])
+            tl_jump.append([tr.jumped for tr in tracks])
+            zs, Rs = [], []
+            for tr in tracks:
+                m = measure(tr.det) if tr.det is not None and measure is not None else None
+                zs.append(m[0] if m is not None else np.full(2, np.nan))
+                Rs.append(m[1] if m is not None else np.eye(2))
+            meas_z.append(zs)
+            meas_R.append(Rs)
+            for tr in tracks:
+                box = tr.det.xyxy if tr.det is not None else np.full(4, np.nan)
+                rows.append({"frame": frame.idx, "video_t_s": frame.t_s, "match_time_s": mt,
+                             "period": clock.period(frame.t_s), "track_id": tr.track_id, "alliance": tr.alliance,
+                             "born": tr.born, "x_f": tr.pos[0], "y_f": tr.pos[1], "vx_f": tr.vel[0], "vy_f": tr.vel[1],
+                             "is_coasting": bool(tr.is_coasting or not tr.born),
+                             "box_x1": box[0], "box_y1": box[1], "box_x2": box[2], "box_y2": box[3],
+                             "calibrated": bool(calib is not None and calib.valid)})
+    F = len(times)
+    if F == 0:
+        raise RuntimeError("no frames processed")
+    # Final identities: offline tracklet assignment.
+    tlog = TrackLog(F, np.array(tl_born), np.array(tl_matched), np.array(tl_pos), np.array(tl_reacq),
+                    reads=tl_reads, jumped=np.array(tl_jump))
+    tracklets = build_tracklets(tlog, cfg.identity, reader.out_fps)
+    assign(tracklets, lock_p=cfg.identity.lock_p, lock_min_reads=cfg.identity.lock_min_reads)
+    team_idx, conf, locked = frame_identities(tracklets, F)
+    tracklet_id = np.full((F, 6), -1)
+    for k, tl in enumerate(tracklets):
+        tracklet_id[tl.f0:tl.f1 + 1, tl.tid] = k
+    # Positions: RTS smoothing per track over its measurements (filter output when disabled).
+    t_arr = np.array(times)
+    z_arr, R_arr = np.array(meas_z), np.array(meas_R)
+    smooth = None
+    if cfg.tracking.smoother == "rts":
+        breaks = np.array(tl_reacq)
+        smooth = np.stack([rts_smooth(t_arr, z_arr[:, k], R_arr[:, k], sc.q_accel, sc.max_speed,
+                                      cfg.tracking.coast_velocity_tau_s, breaks[:, k]) for k in range(6)], axis=1)
+    df = pd.DataFrame(rows)
+    rr = np.repeat(np.arange(F), 6)
+    kk = np.tile(np.arange(6), F)
+    if smooth is not None:
+        s = smooth[rr, kk]
+        ok = np.isfinite(s[:, 0])
+        df["x_m"] = np.where(ok, s[:, 0], df["x_f"])
+        df["y_m"] = np.where(ok, s[:, 1], df["y_f"])
+        df["vx"] = np.where(ok, s[:, 2], df["vx_f"])
+        df["vy"] = np.where(ok, s[:, 3], df["vy_f"])
+    else:
+        df["x_m"], df["y_m"], df["vx"], df["vy"] = df["x_f"], df["y_f"], df["vx_f"], df["vy_f"]
+    if space == "field":
+        # Robots cannot leave the carpet: clamp (coasting extrapolation can overshoot the walls).
+        df["x_m"] = df["x_m"].clip(0.0, field.length)
+        df["y_m"] = df["y_m"].clip(0.0, field.width)
+    df["reacquired"] = np.array(tl_reacq).ravel()
+    unborn = ~df["born"].to_numpy()
+    df.loc[unborn, ["x_m", "y_m", "vx", "vy"]] = np.nan
+    teams = {a: schedule.teams(a) for a in ("red", "blue")}
+    ti = team_idx[rr, kk]
+    df["team"] = pd.array([teams[a][j] if j >= 0 and j < len(teams[a]) else None
+                           for a, j in zip(df["alliance"], ti)], dtype="Int64")
+    df["identity_confidence"] = np.where(ti >= 0, conf[rr, kk], 0.0)
+    df["is_locked"] = locked[rr, kk] & (ti >= 0)
+    df["tracklet"] = tracklet_id[rr, kk]
+    write_tracks(df, out_dir)
+    with open(out_dir / "identity_events.jsonl", "w") as f:
+        for e in locker.events:
+            f.write(json.dumps(e.to_json()) + "\n")
+    (out_dir / "homography.json").write_text(json.dumps({
+        "space": space, "references": [{"name": r.name, "camera": r.camera.to_json(), "rms_px": r.rms_px} for r in refs],
+        "registrations": calib_rows}, indent=1))
+    if crop_rows:
+        pd.DataFrame(crop_rows).to_parquet(out_dir / "crops.parquet", index=False)
+    if render:
+        render_run(cfg, out_dir)
+    meta = {"match_key": match_key, "video": str(video), "space": space, "clock": clock.__dict__, "frames": F,
+            "fps": reader.out_fps, "calibrated_frac": round(calib_ok / F, 3) if calibrator else None,
+            "schedule": {"red": list(schedule.red), "blue": list(schedule.blue)},
+            "ocr_model": str(ocr_w) if ocr else None, "detector": str(det_w),
+            "n_reads": len(tl_reads), "n_tracklets": len(tracklets), "n_identity_events": len(locker.events),
+            "git": _git_sha(), "seconds": round(time.time() - t_start, 1)}
+    (out_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
+    return meta
+
+
+def render_run(cfg: Config, run_dir: Path) -> Path:
+    """annotated.mp4 for a finished run, from its tracks (final identities) and registrations."""
+    from frctrack.calibration.camera import Camera, FloorMap
+
+    meta = json.loads((run_dir / "run_meta.json").read_text())
+    df = pd.read_parquet(run_dir / "tracks.parquet")
+    hom = json.loads((run_dir / "homography.json").read_text())
+    if hom["space"] == "field":
+        cams = {r["name"]: Camera.from_json(r["camera"]) for r in hom["references"]}
+        regs = sorted(hom["registrations"], key=lambda r: r["frame"])
+        keys = [r["frame"] for r in regs]
+
+        def project(frame_idx, xy):
+            i = int(np.searchsorted(keys, frame_idx, side="right")) - 1
+            if i < 0:
+                return np.full((len(xy), 2), np.nan)
+            return FloorMap(cams[regs[i]["ref"]], np.array(regs[i]["M"])).to_pixel(xy)
+    else:
+        project = lambda f, xy: xy  # noqa: E731
+    out = run_dir / "annotated.mp4"
+    render_video(Path(meta["video"]), df, out, meta["fps"], meta["match_key"], project)
+    return out
+
+
+def _field_measure(calib, field: Field, sigma_px: float, margin: float):
+    def measure(d):
+        p = d.ground_px
+        if not calib.usable(p[None])[0]:
+            return None
+        z, R = calib.floor.measurement(p, sigma_px)
+        # Robots stand on the carpet and cannot be inside a field structure (hub, reef).
+        return (z, R) if field.contains(z, margin) and not field.in_obstacle(z, shrink=0.15) else None
+    return measure

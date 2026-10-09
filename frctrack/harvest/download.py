@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 MAX_DURATION_S = 15 * 60   # longer videos without a TBA offset are livestreams; skipped
 CLIP_AFTER_OFFSET_S = 240  # with a TBA offset, keep [offset-10, offset+240]
+BOT_CHECK = "confirm you"                 # "Sign in to confirm you're not a bot": IP rate-limited, not the video
 PERMANENT_ERRORS = ("private video", "video unavailable", "too_long", "not available", "members-only",
                     "removed", "account associated", "copyright", "sign in to confirm your age")
 
@@ -116,6 +117,7 @@ class Harvester:
         self.budget = int(cfg.harvest.storage_budget_gb * (1 << 30))
         self._inflight = 0
         self._lock = threading.Lock()
+        self.bot_blocked = threading.Event()
 
     def _clean_partial(self, key: str) -> None:
         r = self.m.query("SELECT year, event_key FROM matches WHERE match_key=?", (key,))[0]
@@ -139,6 +141,8 @@ class Harvester:
             it = iter(todo)
 
             def submit_next() -> None:
+                if self.bot_blocked.is_set():
+                    return                       # stop feeding work; run() returns and the caller cools down
                 for key in it:
                     if self.m.bytes_used() + self._inflight >= self.budget:
                         stop.set()
@@ -199,6 +203,11 @@ class Harvester:
             msg = str(e).splitlines()[0][:300] if str(e) else type(e).__name__
             log.warning("%s failed: %s", key, msg)
             self._clean_partial(key)
+            if BOT_CHECK in msg and "bot" in msg:
+                # Not the video's fault: undo the attempt and signal a cool-down.
+                self.m.update_match(key, download_status="pending", attempts=row["attempts"], last_error=msg)
+                self.bot_blocked.set()
+                return MatchResult(key, "bot_check", error=msg)
             permanent = any(p in msg.lower() for p in PERMANENT_ERRORS)
             self.m.update_match(key, download_status="failed", last_error=msg,
                                 **({"attempts": self.cfg.harvest.max_attempts} if permanent else {}))

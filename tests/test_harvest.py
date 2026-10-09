@@ -179,3 +179,18 @@ def test_keep_video_moves_file(manifest, cfg, fake_download):
     [r] = dl.Harvester(cfg, manifest).run(["2025ev0_qm1"])
     assert r.status == "kept"
     assert dl.kept_video(cfg.data, "2025ev0_qm1").name == "2025ev0_qm1.mp4"
+
+
+def test_bot_check_does_not_consume_attempts(manifest, cfg, monkeypatch):
+    _seed(manifest, n_events=1, n=2)
+
+    def blocked(*a, **k):
+        raise RuntimeError("ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies")
+
+    monkeypatch.setattr(dl, "fetch_video", blocked)
+    h = dl.Harvester(cfg, manifest)
+    results = h.run(["2025ev0_qm1", "2025ev0_qm2"])
+    assert h.bot_blocked.is_set()
+    assert [r.status for r in results] == ["bot_check"]          # stops feeding after the first block
+    rows = {r["match_key"]: r for r in manifest.query("SELECT * FROM matches")}
+    assert rows["2025ev0_qm1"]["download_status"] == "pending" and rows["2025ev0_qm1"]["attempts"] == 0

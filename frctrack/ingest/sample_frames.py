@@ -2,6 +2,7 @@
 the in-match period when the match clock can be read."""
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -23,14 +24,29 @@ def export(video: Path, out_dir: Path, fps: float, clock: MatchClock | None = No
 
 
 def clock_from_frames(data: Path, frame_rows, season: SeasonConfig, cfg: ClockConfig,
-                      reader: TimerReader) -> MatchClock | None:
-    """Match clock from harvested frames (rows with video_t_s, path). None if unreadable."""
-    if season.overlay_timer_roi is None:
+                      reader: TimerReader, match_key: str | None = None) -> MatchClock | None:
+    """Match clock from harvested frames (rows with video_t_s, path). None if unreadable. Results are
+    cached in data/clocks/<match_key>.json."""
+    if not season.overlay_timer_rois:
         return None
+    cache = data / "clocks" / f"{match_key}.json" if match_key else None
+    if cache is not None and cache.exists():
+        d = json.loads(cache.read_text())
+        return MatchClock(**d) if d else None
+    clock = _clock_from_frames(data, frame_rows, season, cfg, reader)
+    if cache is not None:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(clock.__dict__ if clock else None))
+    return clock
+
+
+def _clock_from_frames(data: Path, frame_rows, season: SeasonConfig, cfg: ClockConfig,
+                       reader: TimerReader) -> MatchClock | None:
+    reader.reset()
     reads = []
     for r in frame_rows:
         img = cv2.imread(str(data / r["path"]))
-        if img is not None and (d := reader.read(img, season.overlay_timer_roi)) is not None:
+        if img is not None and (d := reader.read(img, season.overlay_timer_rois)) is not None:
             reads.append((r["video_t_s"], d))
     try:
         return estimate_clock(reads, season, cfg)

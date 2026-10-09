@@ -1,0 +1,98 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from frctrack.calibration.camera import Camera, FloorMap, fit_camera, tag_points
+from frctrack.calibration.field import load_field
+from frctrack.calibration.homography import apply, parse_line
+
+CONFIG = Path(__file__).resolve().parents[1] / "config"
+
+
+def look_at(pos, target, f=1000.0, k1=0.0) -> Camera:
+    """Camera at `pos` looking at `target` (z up), 1280x720 image."""
+    pos, target = np.asarray(pos, float), np.asarray(target, float)
+    fwd = target - pos
+    fwd /= np.linalg.norm(fwd)
+    right = np.cross(fwd, [0, 0, 1.0])
+    right /= np.linalg.norm(right)
+    down = np.cross(fwd, right)
+    R = np.vstack([right, down, fwd])          # world -> camera
+    rvec, _ = cv2.Rodrigues(R)
+    return Camera(f, 640.0, 360.0, rvec.ravel(), -R @ pos, k1)
+
+
+@pytest.fixture(scope="module")
+def field():
+    return load_field(CONFIG, 2026, "fields/2026.yaml")
+
+
+def test_field_config(field):
+    assert field.length == pytest.approx(16.541) and field.width == pytest.approx(8.069)
+    assert len(field.apriltags) == 32
+    assert field.contains(np.array([8.0, 4.0])) and not field.contains(np.array([-1.0, 4.0]))
+    assert field.own_half(2.0, "blue") and field.own_half(14.0, "red")
+    assert field.in_zone(np.array([2.0, 4.0]), "blue", "scoring")
+
+
+def test_tag_corners_are_square_and_face_out(field):
+    pts = tag_points({7: field.apriltags[7]})
+    c = pts["tag7"]
+    corners = np.array([pts[f"tag7_{k}"] for k in ("bl", "br", "tr", "tl")])
+    sides = np.linalg.norm(np.roll(corners, -1, axis=0) - corners, axis=1)
+    assert np.allclose(sides, 0.1651, atol=1e-6)
+    assert np.allclose(corners.mean(axis=0), c)
+    # Tag 7 faces +x (yaw 0): seen from +x, "br" is to the viewer's right, i.e. at larger y.
+    assert pts["tag7_br"][1] > pts["tag7_bl"][1] and pts["tag7_tl"][2] > pts["tag7_bl"][2]
+
+
+def test_parse_line():
+    assert parse_line("x=8.27") == (0, 8.27) and parse_line("y=0") == (1, 0.0)
+    with pytest.raises(ValueError):
+        parse_line("z=1")
+
+
+@pytest.mark.parametrize("k1", [0.0, -0.08])
+def test_fit_recovers_floor_mapping(field, k1):
+    true = look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0], f=1050, k1=k1)
+    names = [f"tag{t}_{c}" for t in (5, 8, 18, 27, 17, 6) for c in ("bl", "br", "tr", "tl")]
+    P3 = field.points3d
+    rng = np.random.default_rng(0)
+    obs = {n: (true.project(P3[n][None])[0] + rng.normal(0, 0.3, 2)).tolist() for n in names}
+    cam, rms = fit_camera(obs, P3, {}, (640.0, 360.0))
+    assert rms < 1.0
+    grid = np.array([[x, y] for x in np.linspace(1, 15.5, 8) for y in np.linspace(0.5, 7.5, 6)])
+    px = true.floor_to_pixel(grid)
+    err = np.linalg.norm(FloorMap(cam).to_field(px) - grid, axis=1)
+    assert np.median(err) < 0.05 and err.max() < 0.25
+
+
+def test_floor_map_roundtrip_and_registration():
+    cam = look_at([8.0, -8.0, 6.0], [8.0, 4.0, 0.0], k1=-0.05)
+    M = np.array([[0.8, 0.02, 30.0], [-0.01, 0.82, 20.0], [0, 0, 1.0]])   # frame -> reference
+    fm = FloorMap(cam, M)
+    xy = np.array([[3.0, 2.0], [12.0, 6.5], [8.27, 4.0]])
+    assert np.allclose(fm.to_field(fm.to_pixel(xy)), xy, atol=1e-3)
+    z, R = fm.measurement(fm.to_pixel(xy[:1])[0], sigma_px=4.0)
+    assert np.allclose(z, xy[0], atol=1e-3)
+    assert np.all(np.linalg.eigvalsh(R) > 0)
+
+
+def test_far_points_have_larger_measurement_noise():
+    fm = FloorMap(look_at([8.0, -8.0, 5.0], [8.0, 4.0, 0.0]))
+    near = fm.measurement(fm.to_pixel(np.array([[8.0, 0.5]]))[0], 4.0)[1]
+    far = fm.measurement(fm.to_pixel(np.array([[8.0, 7.5]]))[0], 4.0)[1]
+    assert np.trace(far) > 3 * np.trace(near)
+
+
+def test_apply_homography():
+    H = np.array([[2.0, 0, 1], [0, 2.0, -1], [0, 0, 1]])
+    assert np.allclose(apply(H, [[1, 1], [0, 0]]), [[3, 1], [1, -1]])
+
+
+def test_obstacles(field):
+    assert field.in_obstacle(np.array([4.6, 4.03]), shrink=0.15)        # blue hub centre
+    assert not field.in_obstacle(np.array([3.9, 4.03]), shrink=0.15)    # just outside
+    assert not field.in_obstacle(np.array([8.0, 4.0]))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from pathlib import Path
 
@@ -68,16 +69,74 @@ def cmd_harvest(args) -> None:
             keys = [r[0] for r in manifest.query(
                 "SELECT match_key FROM matches WHERE selected=1 AND year BETWEEN ? AND ? "
                 "ORDER BY keep_video DESC, year DESC, match_key", (years[0], years[-1]))]
+        import time
+
         harvester = Harvester(cfg, manifest)
-        for attempt in range(cfg.harvest.max_attempts):    # later passes retry transient failures
+        cooldown = cfg.harvest.bot_cooldown_s
+        attempt = 0
+        while attempt < cfg.harvest.max_attempts:            # later passes retry transient failures
+            harvester.bot_blocked.clear()
             results = harvester.run(keys)
             by: dict[str, int] = {}
             for r in results:
                 by[r.status] = by.get(r.status, 0) + 1
             logging.info("harvest pass %d: %s", attempt + 1, by)
+            if harvester.bot_blocked.is_set():
+                logging.warning("YouTube bot check: cooling down %.0f min", cooldown / 60)
+                time.sleep(cooldown)
+                cooldown = min(cooldown * 2, cfg.harvest.bot_cooldown_max_s)
+                continue                                     # a cool-down does not use up a pass
+            cooldown = cfg.harvest.bot_cooldown_s
+            attempt += 1
             if not by.get("failed") or by.get("skipped_budget"):
                 break
     print(year_report(manifest))
+
+
+def cmd_keep(args) -> None:
+    """Download full videos (kept) for N qualification matches from distinct events; with
+    --heldout they are appended to data/splits/heldout.yaml and never used for training."""
+    import random
+
+    import yaml
+
+    from frctrack.harvest.download import Harvester
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    env.require_tool("deno")
+    manifest = Manifest(cfg.manifest_path)
+    split = cfg.data / "splits" / "heldout.yaml"
+    held = yaml.safe_load(split.read_text())["matches"] if split.exists() else []
+    if args.matches:
+        keys = args.matches
+    else:
+        rows = manifest.query(
+            "SELECT match_key, event_key FROM matches WHERE year=? AND comp_level='qm' AND video_id IS NOT NULL "
+            "AND download_status IN ('pending','failed') AND attempts < ? ORDER BY match_key",
+            (args.year, cfg.harvest.max_attempts))
+        used = {r[0] for r in manifest.query("SELECT DISTINCT event_key FROM matches WHERE download_status IN ('frames_done','kept')")}
+        by_event: dict[str, list[str]] = {}
+        for r in rows:
+            if r["event_key"] not in used:
+                by_event.setdefault(r["event_key"], []).append(r["match_key"])
+        rng = random.Random(cfg.harvest.seed + args.year)
+        events = rng.sample(sorted(by_event), min(len(by_event), args.n * 2))
+        keys = [rng.choice(by_event[e]) for e in events]
+    for k in keys:
+        manifest.execute("UPDATE matches SET keep_video=1, selected=1, download_status='pending', attempts=0 "
+                         "WHERE match_key=?", (k,))
+    harvester = Harvester(cfg, manifest)
+    kept: list[str] = []
+    for _ in range(cfg.harvest.max_attempts):
+        kept += [r.match_key for r in harvester.run([k for k in keys if k not in kept]) if r.status == "kept"]
+        if len(kept) >= (len(keys) if args.matches else args.n):
+            break
+    kept = kept if args.matches else kept[:args.n]
+    if args.heldout:
+        split.parent.mkdir(parents=True, exist_ok=True)
+        split.write_text(yaml.safe_dump({"matches": sorted(set(held) | set(kept))}))
+    print("kept:", " ".join(kept))
 
 
 def cmd_survey(args) -> None:
@@ -137,22 +196,59 @@ def cmd_autolabel(args) -> None:
     manifest = Manifest(cfg.manifest_path)
     seasons = _seasons(args)
     reader = _timer_reader(cfg)
-    detector = Detector(detector_weights(cfg, args.detector), cfg.detection) if args.detector else None
+    detector = Detector(detector_weights(cfg, args.detector), cfg.detection, augment=args.tta) if args.detector else None
+    if args.frames_from:
+        # Reuse exactly the frames of an earlier round (e.g. to add detections to its labels).
+        from frctrack.detection.dataset import collect
+
+        rows = {(r["match_key"], r["frame_idx"]): cfg.data / r["path"] for r in manifest.query(
+            "SELECT match_key, frame_idx, path FROM frames")}
+        picked = [(mk, idx, rows[(mk, idx)]) for (mk, idx) in sorted(collect(cfg.data, [args.frames_from]))
+                  if (mk, idx) in rows]
+        order = run_round(cfg.data, picked, args.round, season_masks(seasons, args.year), detector, args.base, args.keep_conf)
+        print(f"{len(order)} frames labeled into {label_dir(cfg.data, args.round)}")
+        return
+    from frctrack.detection.dataset import heldout_matches
+
+    held = heldout_matches(cfg.data)
     matches = [r["match_key"] for r in manifest.query(
         "SELECT match_key FROM matches WHERE year=? AND download_status IN ('frames_done','kept') "
-        "AND quality_tier IN ('tier_a','tier_b') ORDER BY match_key", (args.year,))]
+        "AND quality_tier IN ('tier_a','tier_b') ORDER BY match_key", (args.year,)) if r["match_key"] not in held]
     season = seasons[args.year]
     picked = []
     for mk in matches:
         rows = manifest.query("SELECT frame_idx, video_t_s, path FROM frames WHERE match_key=? ORDER BY frame_idx", (mk,))
-        clock = clock_from_frames(cfg.data, rows, season, cfg.ingest.clock, reader)
+        clock = clock_from_frames(cfg.data, rows, season, cfg.ingest.clock, reader, mk)
         sel = pick_for_labeling(rows, args.per_match, clock, seed=cfg.harvest.seed)
         picked += [(mk, r["frame_idx"], cfg.data / r["path"]) for r in sel]
         logging.info("%s: clock=%s, %d frames", mk, "yes" if clock else "no", len(sel))
-    order = run_round(cfg.data, picked, args.round, season.overlay_masks, detector)
+    order = run_round(cfg.data, picked, args.round, season.overlay_masks, detector, args.base, args.keep_conf)
     with open(label_dir(cfg.data, args.round) / "review_order.csv", "w", newline="") as f:
         csv.writer(f).writerows([("match_key", "frame_idx", "uncertainty"), *order])
     print(f"{len(order)} frames labeled into {label_dir(cfg.data, args.round)}")
+
+
+def season_masks(seasons, year: int):
+    return seasons[year].overlay_masks
+
+
+def cmd_eval_detector(args) -> None:
+    from frctrack.detection.train_detector import detector_weights, evaluate
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    out = evaluate(cfg, Manifest(cfg.manifest_path), detector_weights(cfg, args.weights), args.rounds)
+    f = cfg.data / "models" / "detector" / args.weights / "heldout_metrics.json"
+    f.write_text(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2))
+
+
+def cmd_clean_labels(args) -> None:
+    from frctrack.detection.autolabel import clean_round
+
+    cfg = _setup(args)
+    kept, removed = clean_round(cfg.data, args.src, args.dst, args.max_frac)
+    print(f"{args.src} -> {args.dst}: kept {kept}, removed {removed} static boxes")
 
 
 def cmd_train_detector(args) -> None:
@@ -160,7 +256,210 @@ def cmd_train_detector(args) -> None:
     from frctrack.harvest.manifest import Manifest
 
     cfg = _setup(args)
-    print(train(cfg, Manifest(cfg.manifest_path), args.stage, args.rounds))
+    init = cfg.data / "models" / "detector" / args.init / "best.pt" if args.init else None
+    print(train(cfg, Manifest(cfg.manifest_path), args.stage, args.rounds, args.epochs, init, args.name))
+
+
+def _field(args, year: int):
+    from frctrack.calibration.field import load_field
+
+    season = _seasons(args)[year]
+    if season.field is None:
+        raise SystemExit(f"no field geometry for {year}")
+    return load_field(args.config.resolve().parent / "config", year, season.field)
+
+
+def cmd_calibrate(args) -> None:
+    import cv2
+    import numpy as np
+
+    from frctrack.calibration import manual
+    from frctrack.harvest.download import kept_video
+    from frctrack.ingest.video import VideoReader
+
+    cfg = _setup(args)
+    year = int(args.match[:4])
+    field = _field(args, year)
+    video = Path(args.video or kept_video(cfg.data, args.match))
+    reader = VideoReader(video)
+    frame = reader.frame_at(args.t)
+    event_key = args.match.split("_")[0]
+    name = args.name or f"{args.match}_t{int(args.t)}"
+    auto = {}
+    if args.auto:
+        from frctrack.calibration.tags import TagDetector, as_points, observe
+
+        region = json.loads(args.points.read_text()).get("region") if args.points else None
+        frames = [reader.frame_at(t).image for t in np.linspace(5, reader.duration_s - 5, args.frames)]
+        obs = observe(frames, TagDetector(), set(field.apriltags), region)
+        print("auto tags:", [(o.tag_id, o.n_frames, round(o.spread_px, 2)) for o in obs])
+        auto = as_points(obs)
+    if args.points or auto:
+        ref = manual.from_file(cfg.data, event_key, name, frame.image, field, args.points, auto,
+                               max_rms_px=cfg.calibration.max_reproj_px)
+    else:
+        ref = manual.interactive(cfg.data, event_key, name, frame.image, field)
+        if ref is None:
+            return
+    out = cfg.data / "calib" / event_key / f"{name}_overlay.jpg"
+    cv2.imwrite(str(out), manual.overlay(frame.image, ref.floor_map, field))
+    pts3d = field.points3d
+    res = {k: round(float(np.linalg.norm(ref.camera.project(pts3d[k][None])[0] - np.asarray(v))), 1)
+           for k, v in ref.points.items()}
+    print("point residuals (px):", res)
+    print(f"{name}: rms {ref.rms_px:.2f}px, k1 {ref.camera.k1:+.3f}, camera at {ref.camera.position().round(1)}; "
+          f"overlay -> {out}")
+
+
+def cmd_train_ocr(args) -> None:
+    import pandas as pd
+
+    from frctrack.detection.dataset import heldout_matches
+    from frctrack.identity.train_ocr import train
+
+    cfg = _setup(args)
+    out = cfg.data / "models" / "ocr" / args.name
+    from frctrack.identity.inherit_labels import load_labels
+
+    crops = None if args.synth_only else load_labels(cfg.data / "labels" / "ocr")
+    init = cfg.data / "models" / "ocr" / args.init / "best.pt" if args.init else None
+    print(train(out, cfg.data, crops, heldout_matches(cfg.data), epochs=args.epochs,
+                synth_samples=0 if init else args.synth_samples, synth_epochs=args.synth_epochs, init=init,
+                workers=args.workers))
+
+
+def cmd_inherit(args) -> None:
+    from frctrack.identity.inherit_labels import bootstrap_labels, inherit, load_labels, write_match_labels
+
+    cfg = _setup(args)
+    tags = {int(k): int(v) for k, v in (t.split("=") for t in args.tag)} if args.tag else None
+    if args.easyocr:
+        import easyocr
+
+        from frctrack.identity.ocr import OcrModel
+
+        reader = easyocr.Reader(["en"], gpu=True, model_storage_directory=str(cfg.data / ".cache" / "easyocr"), verbose=False)
+        w = cfg.data / "models" / "ocr" / args.ocr / "best.pt" if args.ocr else None
+        new = bootstrap_labels(Path(args.run), cfg.data, reader, OcrModel(w) if w and w.exists() else None)
+    else:
+        new = inherit(Path(args.run), args.min_confidence, tags=tags)
+    labels = cfg.data / "labels" / "ocr"
+    write_match_labels(labels, new, Path(args.run).name)
+    table = load_labels(labels)
+    print(f"{len(new)} crops labelled from {args.run}; {len(table)} crops from {table['match_key'].nunique()} matches")
+
+
+def cmd_label_roles(args) -> None:
+    from frctrack.analytics.label_roles import label
+
+    cfg = _setup(args)
+    runs = sorted(d for d in cfg.paths.runs.iterdir() if (d / "analytics" / "roles.csv").exists())
+    n = label(runs, lambda m: _field(args, int(m[:4])), cfg.data / "labels" / "roles.csv", args.n)
+    print(f"labelled {n} windows")
+
+
+def cmd_train_roles(args) -> None:
+    import pandas as pd
+
+    from frctrack.analytics import roles
+    from frctrack.analytics.interactions import resample
+
+    cfg = _setup(args)
+    labels = pd.read_csv(cfg.data / "labels" / "roles.csv")
+    feats = []
+    for match, g in labels.groupby("match_key"):
+        w = pd.read_csv(cfg.paths.runs / match / "analytics" / "roles.csv")
+        m = w.merge(g[["team", "t0", "role"]].rename(columns={"role": "label"}), on=["team", "t0"])
+        feats.append(m)
+    df = pd.concat(feats, ignore_index=True)
+    print(json.dumps(roles.train_v2(df, df["label"], df["match_key"], cfg.roles,
+                                    cfg.data / "models" / "roles" / args.name), indent=2))
+
+
+def cmd_validate_roles(args) -> None:
+    import pandas as pd
+
+    from frctrack.analytics.roles import validate_against_scores
+
+    cfg = _setup(args)
+    client = _tba(cfg)
+    runs = []
+    for d in sorted(cfg.paths.runs.iterdir()):
+        f = d / "analytics" / "roles.csv"
+        if f.exists():
+            runs.append((d.name, pd.read_csv(f), client.get(f"/match/{d.name}")))
+    out = validate_against_scores(runs)
+    out["matches"] = [r[0] for r in runs]
+    (cfg.paths.runs / "roles_validation.json").write_text(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2))
+
+
+def cmd_run(args) -> None:
+    from frctrack.harvest.download import kept_video
+    from frctrack.harvest.manifest import Manifest
+    from frctrack.identity.schedule import get_schedule
+    from frctrack.run import run_match
+
+    cfg = _setup(args)
+    video = args.video or kept_video(cfg.data, args.match)
+    if video is None or not Path(video).exists():
+        raise SystemExit(f"video not found for {args.match}; pass --video")
+    year = int(args.match[:4])
+    season = _seasons(args)[year]
+    field = _field(args, year) if season.field else None
+    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _tba(cfg))
+    meta = run_match(cfg, season, field, schedule, Path(video), cfg.paths.runs / args.match,
+                     args.match_start_s, render=not args.no_render, save_crops=args.save_crops,
+                     detector_name=args.detector)
+    meta["eval"] = evaluate_run(cfg, args, cfg.paths.runs / args.match)
+    if field is not None and meta["space"] == "field":
+        from frctrack.analytics.report import analyze
+
+        meta["analytics"] = analyze(cfg, field, cfg.paths.runs / args.match, render_mp4=not args.no_render)
+    print(json.dumps(meta, indent=2))
+
+
+def cmd_analyze(args) -> None:
+    from frctrack.analytics.report import analyze
+
+    cfg = _setup(args)
+    run_dir = Path(args.run)
+    print(json.dumps(analyze(cfg, _field(args, int(run_dir.name[:4])), run_dir, not args.no_mp4), indent=2))
+
+
+def evaluate_run(cfg: Config, args, run_dir: Path) -> dict:
+    """eval.json: sanity always; identity and position metrics when ground truth exists."""
+    from frctrack.eval.mot import identity_metrics, load_gt
+    from frctrack.eval.position import load_refs, position_errors
+    from frctrack.eval.sanity import sanity
+    from frctrack.output.writer import read_tracks
+
+    match = run_dir.name
+    tracks = read_tracks(run_dir)
+    year = int(match[:4])
+    out = {"match_key": match}
+    if _seasons(args)[year].field and json.loads((run_dir / "run_meta.json").read_text())["space"] == "field":
+        out["sanity"] = sanity(tracks, _field(args, year), cfg.calibration.field_margin_m)
+    gt = cfg.data / "labels" / "gt_tracks" / f"{match}.csv"
+    if gt.exists():
+        out["identity"] = identity_metrics(tracks, load_gt(gt))
+    refs = cfg.data / "labels" / "ref_points" / f"{match}.csv"
+    if refs.exists():
+        out["position"] = position_errors(tracks, load_refs(refs))
+    (run_dir / "eval.json").write_text(json.dumps(out, indent=2))
+    return out
+
+
+def cmd_render(args) -> None:
+    from frctrack.run import render_run
+
+    cfg = _setup(args)
+    print(render_run(cfg, Path(args.run)))
+
+
+def cmd_eval(args) -> None:
+    cfg = _setup(args)
+    print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -177,6 +476,13 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--years", type=_years)
     s.set_defaults(func=cmd_survey)
 
+    k = sub.add_parser("keep", help="download full videos for N matches (optionally as held-out set)")
+    k.add_argument("--year", type=int, default=2026)
+    k.add_argument("--n", type=int, default=5)
+    k.add_argument("--matches", nargs="*")
+    k.add_argument("--heldout", action="store_true")
+    k.set_defaults(func=cmd_keep)
+
     sm = sub.add_parser("sample", help="export frames from a kept video for labeling")
     sm.add_argument("--match", required=True)
     sm.add_argument("--fps", type=float)
@@ -186,13 +492,93 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--round", required=True)
     a.add_argument("--year", type=int, required=True)
     a.add_argument("--per-match", type=int, default=25)
-    a.add_argument("--detector", choices=["pretrain", "finetune"], help="use a trained detector instead of the bootstrap")
+    a.add_argument("--detector", help="data/models/detector/<name>: use a trained detector instead of the bootstrap")
+    a.add_argument("--base", help="label round whose boxes are kept; detector boxes are added (self-training)")
+    a.add_argument("--frames-from", help="label exactly the frames of this earlier round")
+    a.add_argument("--tta", action="store_true", help="test-time augmentation for detector labels")
+    a.add_argument("--keep-conf", type=float, default=0.5, help="detector confidence for a pseudo-label")
     a.set_defaults(func=cmd_autolabel)
+
+    ed = sub.add_parser("eval-detector", help="mAP on the held-out matches' labels (fixed test set)")
+    ed.add_argument("--weights", required=True)
+    ed.add_argument("--rounds", nargs="+", default=["r0c"])
+    ed.set_defaults(func=cmd_eval_detector)
+
+    cl = sub.add_parser("clean-labels", help="drop boxes that are static across a match (field structures)")
+    cl.add_argument("--src", required=True)
+    cl.add_argument("--dst", required=True)
+    cl.add_argument("--max-frac", type=float, default=0.3)
+    cl.set_defaults(func=cmd_clean_labels)
 
     t = sub.add_parser("train-detector")
     t.add_argument("--stage", choices=["pretrain", "finetune"], required=True)
     t.add_argument("--rounds", nargs="+", required=True)
+    t.add_argument("--epochs", type=int)
+    t.add_argument("--init", help="start from data/models/detector/<init>/best.pt")
+    t.add_argument("--name", help="output name (default: the stage; inference loads 'finetune')")
     t.set_defaults(func=cmd_train_detector)
+
+    o = sub.add_parser("train-ocr", help="train the bumper-number CRNN (synthetic pretrain + real crops)")
+    o.add_argument("--name", default="v1")
+    o.add_argument("--init", help="start from data/models/ocr/<init>/best.pt (skips synthetic pretraining)")
+    o.add_argument("--synth-only", action="store_true")
+    o.add_argument("--synth-samples", type=int, default=200_000)
+    o.add_argument("--synth-epochs", type=int, default=8)
+    o.add_argument("--workers", type=int, default=2)
+    o.add_argument("--epochs", type=int, default=40)
+    o.set_defaults(func=cmd_train_ocr)
+
+    ih = sub.add_parser("inherit-ocr-labels", help="label a run's bumper crops from its decided identities")
+    ih.add_argument("--run", required=True)
+    ih.add_argument("--min-confidence", type=float, default=0.99)
+    ih.add_argument("--tag", nargs="*", help="manual TRACK_ID=TEAM identifications")
+    ih.add_argument("--easyocr", action="store_true", help="bootstrap: EasyOCR votes (+ --ocr CRNN evidence) per tracklet")
+    ih.add_argument("--ocr", help="CRNN model name for the bootstrap (data/models/ocr/<name>)")
+    ih.set_defaults(func=cmd_inherit)
+
+    c = sub.add_parser("calibrate", help="make a calibration reference view (interactive or --points JSON)")
+    c.add_argument("--match", required=True)
+    c.add_argument("--t", type=float, required=True, help="video time of the reference frame (s)")
+    c.add_argument("--video", type=Path)
+    c.add_argument("--points", type=Path)
+    c.add_argument("--auto", action="store_true", help="add AprilTag corners detected across the video")
+    c.add_argument("--frames", type=int, default=40, help="frames sampled for --auto")
+    c.add_argument("--name")
+    c.set_defaults(func=cmd_calibrate)
+
+    r = sub.add_parser("run", help="process one match video into runs/<match_key>/")
+    r.add_argument("--video", type=Path)
+    r.add_argument("--event")
+    r.add_argument("--match", required=True)
+    r.add_argument("--match-start-s", type=float)
+    r.add_argument("--no-render", action="store_true")
+    r.add_argument("--save-crops", action="store_true", help="save bumper crops for OCR training")
+    r.add_argument("--detector", help="detector weights name (default: config detection.weights)")
+    r.set_defaults(func=cmd_run)
+
+    an = sub.add_parser("analyze", help="field map, interactions and roles for a run directory")
+    an.add_argument("--run", required=True)
+    an.add_argument("--no-mp4", action="store_true")
+    an.set_defaults(func=cmd_analyze)
+
+    lr = sub.add_parser("label-roles", help="hand-label role windows (OpenCV window, keys o/d/s/i)")
+    lr.add_argument("--n", type=int, default=50)
+    lr.set_defaults(func=cmd_label_roles)
+
+    tr = sub.add_parser("train-roles", help="train roles v2 (LightGBM) on data/labels/roles.csv")
+    tr.add_argument("--name", default="v2")
+    tr.set_defaults(func=cmd_train_roles)
+
+    vr = sub.add_parser("validate-roles", help="Spearman: alliance offensive time vs TBA teleop points over all runs")
+    vr.set_defaults(func=cmd_validate_roles)
+
+    rd = sub.add_parser("render", help="annotated video for a finished run")
+    rd.add_argument("--run", required=True)
+    rd.set_defaults(func=cmd_render)
+
+    e = sub.add_parser("eval", help="metrics for a run directory")
+    e.add_argument("--run", required=True)
+    e.set_defaults(func=cmd_eval)
 
     for sp in sub.choices.values():
         sp.add_argument("--config", type=Path, default=Path("config.yaml"))

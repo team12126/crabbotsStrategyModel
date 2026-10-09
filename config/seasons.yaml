@@ -123,8 +123,8 @@
   use: [detect_pretrain, detect, track, ocr]
   auto_s: 15
   teleop_s: 135
-  overlay_timer_roi: [0.25, 0.0, 0.5, 0.3]       # search band for the m:ss clock (layouts vary by event)
-  overlay_masks: [[0.0, 0.0, 1.0, 0.235], [0.2, 0.93, 0.6, 0.07]]   # score banner (both layouts), event title bar
+  overlay_timer_rois: [[0.25, 0.0, 0.5, 0.3], [0.25, 0.7, 0.5, 0.3]]   # m:ss clock search bands (top or bottom banner)
+  overlay_masks: [[0.23, 0.0, 0.54, 0.16], [0.0, 0.86, 1.0, 0.14]]   # top score banner, bottom banner/title (layouts vary)
   field: fields/2025.yaml
 2026:
   has_alliance_bumpers: true
@@ -134,6 +134,6 @@
   use: [detect_pretrain, detect, track, ocr]
   auto_s: 20
   teleop_s: 140
-  overlay_timer_roi: [0.25, 0.0, 0.5, 0.3]       # search band for the m:ss clock (layouts vary by event)
+  overlay_timer_rois: [[0.25, 0.0, 0.5, 0.3], [0.25, 0.7, 0.5, 0.3]]   # m:ss clock search bands (top or bottom banner)
   overlay_masks: [[0.0, 0.0, 1.0, 0.235], [0.2, 0.93, 0.6, 0.07]]   # score banner (both layouts), event title bar
   field: fields/2026.yaml

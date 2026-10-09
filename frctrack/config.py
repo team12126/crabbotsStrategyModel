@@ -78,6 +78,8 @@ class HarvestConfig:
     jpeg_quality: int = 3
     max_attempts: int = 3
     workers: int = 2
+    bot_cooldown_s: float = 1800.0
+    bot_cooldown_max_s: float = 7200.0
     seed: int = 1234
     ytdlp: YtdlpConfig = YtdlpConfig()
     survey: SurveyConfig = SurveyConfig()
@@ -114,14 +116,26 @@ class SeasonConfig:
     use: tuple[str, ...] = ("detect_pretrain",)
     auto_s: float = 15.0
     teleop_s: float = 135.0
-    overlay_timer_roi: tuple[float, float, float, float] | None = None   # normalized x, y, w, h
+    overlay_timer_rois: tuple[tuple[float, float, float, float], ...] = ()   # search bands, normalized x, y, w, h
     overlay_masks: tuple[tuple[float, float, float, float], ...] = ()    # broadcast graphics, ignored by detection
     field: str | None = None
     notes: str = ""
 
 
 @dataclass(frozen=True)
+class CalibrationConfig:
+    recalib_every_n: int = 5          # moving cameras; fixed cameras re-register every fixed_every_n
+    fixed_every_n: int = 30
+    smoothing_alpha: float = 0.3      # EMA weight of a new registration (same reference, no cut)
+    min_inliers: int = 40
+    ransac_reproj_px: float = 4.0
+    max_reproj_px: float = 8.0
+    field_margin_m: float = 0.5
+
+
+@dataclass(frozen=True)
 class DetectionConfig:
+    weights: str = "v1"                # data/models/detector/<weights>/best.pt used by `run`
     model: str = "yolo11s.pt"
     imgsz: int = 1280
     conf_low: float = 0.1
@@ -143,12 +157,13 @@ class SpaceConfig:
     birth_min_sep: float
     ambiguity_radius: float
     meas_sigma: float          # measurement std; for field space it is in pixels, propagated via H
+    jump: float = 0.5          # innovation beyond this marks a possible change of robot
 
 
 @dataclass(frozen=True)
 class TrackingConfig:
-    field: SpaceConfig = SpaceConfig(5.0, 0.5, 4.0, 0.6, 1.5, 4.0)
-    pixel: SpaceConfig = SpaceConfig(900.0, 40.0, 2000.0, 15.0, 60.0, 4.0)
+    field: SpaceConfig = SpaceConfig(5.0, 0.5, 4.0, 0.6, 1.5, 4.0, 0.5)
+    pixel: SpaceConfig = SpaceConfig(900.0, 40.0, 2000.0, 15.0, 60.0, 4.0, 40.0)
     mahalanobis_gate: float = 9.21
     conf_high: float = 0.5
     init_conf: float = 0.6
@@ -156,7 +171,62 @@ class TrackingConfig:
     w_app: float = 0.5
     embed_ema: float = 0.9
     coast_velocity_tau_s: float = 1.0
+    recent_s: float = 0.15            # matching cascade: tracks matched within this pick first
+    orphan_s: float = 0.3             # unclaimed confident detection this long -> re-acquire with a duplicate track
+    dup_s: float = 0.5                # two tracks overlapping this long -> release the staler one
+    lost_s: float = 0.5               # a track unmatched this long may re-acquire an unclaimed robot
     smoother: str = "rts"
+
+
+@dataclass(frozen=True)
+class SwapCheckConfig:
+    proximity_m: float = 1.5       # same-alliance tracks closer than this may have swapped
+    window_s: float = 3.0          # evidence window after they separate
+    min_logodds: float = 4.0       # swapped hypothesis must win by this much
+
+
+@dataclass(frozen=True)
+class IdentityConfig:
+    ocr_model: str = "v1"              # data/models/ocr/<name>/best.pt
+    bumper_min_px: int = 8             # bumper boxes shorter than this are not read
+    crop_every_n: int = 3              # save every n-th bumper crop (OCR training data)
+    ocr_min_quality: float = 0.5
+    log_p_floor: float = -4.0
+    lock_p: float = 0.95
+    lock_margin_logodds: float = 3.0
+    lock_min_reads: int = 5
+    lock_by_elimination: bool = True
+    unlock_logodds: float = 8.0
+    unlock_min_reads: int = 4
+    unlock_window_s: float = 4.0
+    swap_check: SwapCheckConfig = SwapCheckConfig()
+    continuity_contact: float = 2.0     # offline: log-odds prior that a robot did not change across a contact
+    continuity_coast: float = 2.0       # ... across a coast longer than 1 s
+    continuity_reacquire: float = 0.0   # ... across a re-acquisition (no prior)
+    evidence_split_logodds: float = 9.0   # offline: split a tracklet where its reads switch team by this much
+    evidence_split_min_reads: int = 4
+    evidence_split_continuity: float = 0.0
+
+
+@dataclass(frozen=True)
+class AnalyticsConfig:
+    hz: float = 10.0
+    trail_s: float = 3.0
+    interaction_distance_m: float = 1.2
+    interaction_min_s: float = 0.5
+    interaction_gap_s: float = 0.3
+    contact_speed_drop: float = 0.5
+    traffic_distance_m: float = 1.2
+    kde_bandwidth_m: float = 0.6
+
+
+@dataclass(frozen=True)
+class RolesConfig:
+    window_s: float = 5.0
+    overlap: float = 0.5
+    idle_speed_mps: float = 0.3
+    model: str = "v2"                  # data/models/roles/<name>/model.txt (v1 rules when absent)
+    weights: dict = None               # role -> feature -> weight (v1 rules)
 
 
 @dataclass(frozen=True)
@@ -166,8 +236,12 @@ class Config:
     harvest: HarvestConfig = HarvestConfig()
     quality: QualityConfig = QualityConfig()
     ingest: IngestConfig = IngestConfig()
+    calibration: CalibrationConfig = CalibrationConfig()
     detection: DetectionConfig = DetectionConfig()
     tracking: TrackingConfig = TrackingConfig()
+    identity: IdentityConfig = IdentityConfig()
+    analytics: AnalyticsConfig = AnalyticsConfig()
+    roles: RolesConfig = RolesConfig()
 
     @property
     def data(self) -> Path:

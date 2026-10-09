@@ -37,6 +37,9 @@ class Track:
     embedding: np.ndarray | None = None
     det: Detection | None = None          # detection matched this step
     hits: int = 0
+    reacquired_t: float = -math.inf       # last time the track was moved onto an unclaimed robot
+    released: bool = False                # duplicate of another track: coasts until re-acquired
+    jumped: bool = False                  # this step's measurement was far from the prediction
 
     @property
     def pos(self) -> np.ndarray:
@@ -55,6 +58,8 @@ class Tracker:
         self.sc: SpaceConfig = cfg.field if space == "field" else cfg.pixel
         self.tracks = [Track(i, ALLIANCES[i // 3]) for i in range(6)]
         self.t: float | None = None
+        self._orphan_since = {a: None for a in ALLIANCES}
+        self._dup_since: dict[tuple[int, int], float] = {}
 
     def gate_radius(self, tr: Track, t: float) -> float:
         return self.sc.max_speed * max(0.0, t - tr.last_matched_t) + self.sc.gate_margin
@@ -81,6 +86,7 @@ class Tracker:
         self.t = t
         for tr in self.tracks:
             tr.det = None
+            tr.jumped = False
             if tr.born:
                 decay = math.exp(-dt / self.cfg.coast_velocity_tau_s) if tr.is_coasting else 1.0
                 tr.x, tr.P = kalman.predict(tr.x, tr.P, dt, self.sc.q_accel, decay)
@@ -92,16 +98,81 @@ class Tracker:
             idx = [i for i, d in enumerate(dets) if d.alliance == alliance and meas[i] is not None]
             high = [i for i in idx if dets[i].conf >= self.cfg.conf_high]
             low = [i for i in idx if dets[i].conf < self.cfg.conf_high]
-            born = [tr for tr in self.tracks if tr.alliance == alliance and tr.born]
-            matches = self._associate(born, high, dets, meas, t)
-            taken = {tr.track_id for tr, _ in matches}
+            born = [tr for tr in self.tracks if tr.alliance == alliance and tr.born and not tr.released]
+            # Matching cascade: tracks seen in the last moment pick first, so a long-coasting track
+            # cannot take the detection of a robot that is being tracked fine.
+            recent = [tr for tr in born if t - tr.last_matched_t <= self.cfg.recent_s]
+            matches = self._associate(recent, high, dets, meas, t)
+            for stage_tracks, cand in ((born, high), (born, low)):
+                taken = {tr.track_id for tr, _ in matches}
+                used = {j for _, j in matches}
+                matches += self._associate([tr for tr in stage_tracks if tr.track_id not in taken],
+                                           [j for j in cand if j not in used], dets, meas, t)
             used = {j for _, j in matches}
-            matches += self._associate([tr for tr in born if tr.track_id not in taken], low, dets, meas, t)
-            used |= {j for _, j in matches}
             for tr, j in matches:
                 self._update(tr, dets[j], *meas[j], t, ambiguous=self._ambiguous(tr, j, idx, meas, t))
-            self._births(alliance, [j for j in high if j not in used], dets, meas, t)
+            orphans = [j for j in high if j not in used and dets[j].conf >= self.cfg.init_conf]
+            self._births(alliance, orphans, dets, meas, t)
+            self._reacquire(alliance, [j for j in orphans if all(tr.det is not dets[j] for tr in self.tracks)],
+                            dets, meas, t)
+            self._release_duplicates(alliance, t)
         return self.tracks
+
+    def _release_duplicates(self, alliance: str, t: float) -> None:
+        """Two tracks following one robot (after an occlusion or contact) take turns on its detections.
+        After `dup_s` of overlap the one matched less recently is released: it coasts, is skipped by
+        association, and is the first choice when an unclaimed robot needs a track."""
+        tracks = [tr for tr in self.tracks if tr.alliance == alliance and tr.born and not tr.released]
+        for i, a in enumerate(tracks):
+            for b in tracks[i + 1:]:
+                key = (a.track_id, b.track_id)
+                if np.linalg.norm(a.pos - b.pos) < self.sc.birth_min_sep:
+                    since = self._dup_since.setdefault(key, t)
+                    if t - since >= self.cfg.dup_s and not (a.released or b.released):
+                        stale = min((a, b), key=lambda tr: (tr.det is not None, tr.last_matched_t, tr.hits))
+                        stale.released = True
+                        stale.is_coasting = True
+                        stale.det = None
+                        del self._dup_since[key]
+                else:
+                    self._dup_since.pop(key, None)
+
+    def _reacquire(self, alliance: str, orphans: list[int], dets, meas, t: float) -> None:
+        """A confident detection nobody claims for `orphan_s`, while two tracks of its alliance sit on
+        top of each other, means one track followed the wrong robot: move the staler duplicate onto
+        the orphan (the identity locker then corrects its team from the reads)."""
+        if not orphans:
+            self._orphan_since[alliance] = None
+            return
+        if self._orphan_since[alliance] is None:
+            self._orphan_since[alliance] = t
+            return
+        if t - self._orphan_since[alliance] < self.cfg.orphan_s:
+            return
+        j = max(orphans, key=lambda k: dets[k].conf)
+        z, R = meas[j]
+        released = [tr for tr in self.tracks if tr.alliance == alliance and tr.released]
+        tracks = [tr for tr in self.tracks if tr.alliance == alliance and tr.born and not tr.released]
+        # With exactly 3 robots per alliance, a track that lost its robot and an unclaimed robot of the
+        # same alliance are almost surely the same robot: take the nearest long-coasting track.
+        lost = [tr for tr in tracks if tr.det is None and t - tr.last_matched_t >= self.cfg.lost_s]
+        dup = [(a, b) for i, a in enumerate(tracks) for b in tracks[i + 1:]
+               if np.linalg.norm(a.pos - b.pos) < self.sc.ambiguity_radius]
+        if released:
+            stale = min(released, key=lambda tr: np.linalg.norm(tr.pos - z))
+        elif lost:
+            stale = min(lost, key=lambda tr: np.linalg.norm(tr.pos - z))
+        elif dup:
+            stale = min((tr for pair in dup for tr in pair), key=lambda tr: (tr.det is not None, tr.last_matched_t))
+        else:
+            return
+        stale.x, stale.P = kalman.init_state(z, R, self.sc.max_speed / 2)
+        stale.embedding = None
+        stale.last_matched_z = None
+        stale.released = False
+        self._update(stale, dets[j], z, R, t, ambiguous=False)
+        stale.reacquired_t = t
+        self._orphan_since[alliance] = None
 
     def _ambiguous(self, tr: Track, j: int, idx: list[int], meas, t: float) -> bool:
         """Another same-alliance detection or track is near: don't trust appearance updates."""
@@ -113,6 +184,7 @@ class Tracker:
         return bool(near_dets or near_tracks)
 
     def _update(self, tr: Track, det: Detection, z: np.ndarray, R: np.ndarray, t: float, ambiguous: bool) -> None:
+        tr.jumped = tr.hits > 0 and float(np.linalg.norm(z - tr.pos)) > self.sc.jump
         tr.x, tr.P = kalman.update(tr.x, tr.P, z, R, self.sc.max_speed)
         tr.is_coasting = False
         tr.last_matched_t = t

@@ -88,3 +88,17 @@ def test_no_projection_means_everyone_coasts():
     tr.step(0.0, [det(1, 1)], measure)
     tracks = tr.step(1 / 30, [det(1, 1)], None)
     assert tracks[0].is_coasting
+
+
+def test_static_filter_drops_structures_not_moving_robots():
+    from frctrack.detection.infer import StaticFilter
+
+    sf = StaticFilter(window_s=10.0, every_s=0.5)
+    sign = Detection(np.array([100.0, 100, 160, 140]), 0.9, "blue", 1.0)
+    out = []
+    for k in range(300):                                     # 20 s at 15 fps
+        t = k / 15
+        robot = Detection(np.array([300 + 10 * t, 200, 360 + 10 * t, 240]), 0.9, "red", 1.0)
+        out.append(sf(t, [sign, robot]))
+    assert all(any(d.alliance == "red" for d in o) for o in out)          # moving robot always kept
+    assert not any(any(d.alliance == "blue" for d in o) for o in out[-50:])   # static sign dropped
