@@ -66,7 +66,7 @@ detection:
   conf_high: 0.5
   alliance_min_p: 0.8
   tta: false                         # test-time augmentation (flips/scales) in `run`: higher recall, ~2x slower
-  static_window_s: 10.0              # detections fixed in the image this long are dropped (field structures; also parked robots)
+  static_window_s: 30.0              # detections fixed in the image this long are dropped (field structures; 30 s keeps parked/climbing robots; held-out: = or better than 10 s, off is worse)
   epochs_pretrain: 60
   epochs_finetune: 100
   batch: 8
