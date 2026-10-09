@@ -559,6 +559,24 @@ def cmd_reassign(args) -> None:
     print(json.dumps(meta["eval"], indent=2))
 
 
+def cmd_eval_calibration(args) -> None:
+    """Leave-one-out calibration accuracy of every event reference -> data/calib/accuracy.json."""
+    from frctrack.calibration.reference import load_references
+    from frctrack.eval.calibration import loo_errors, summarize
+
+    cfg = _setup(args)
+    rows = []
+    for ev in sorted(p.name for p in (cfg.data / "calib").iterdir() if p.is_dir()):
+        field = _field(args, int(ev[:4]))
+        for ref in load_references(cfg.data, ev):
+            rows += [{"event": ev, **r} for r in loo_errors(ref, field.points3d)]
+    out = {"overall": summarize(rows),
+           "events": {ev: summarize([r for r in rows if r["event"] == ev]) for ev in sorted({r["event"] for r in rows})},
+           "groups": rows}
+    (cfg.data / "calib" / "accuracy.json").write_text(json.dumps(out, indent=2))
+    print(json.dumps({k: out[k] for k in ("overall", "events")}, indent=2))
+
+
 def cmd_eval(args) -> None:
     cfg = _setup(args)
     print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
@@ -690,6 +708,8 @@ def main(argv: list[str] | None = None) -> None:
     rd.add_argument("--run", required=True)
     rd.set_defaults(func=cmd_render)
 
+    ec = sub.add_parser("eval-calibration", help="leave-one-out field-position error of the calibrations")
+    ec.set_defaults(func=cmd_eval_calibration)
     ra = sub.add_parser("reassign", help="re-solve final identities of a run from its tracklog.npz")
     ra.add_argument("--run", required=True)
     ra.set_defaults(func=cmd_reassign)

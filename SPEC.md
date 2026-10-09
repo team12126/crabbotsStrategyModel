@@ -162,7 +162,9 @@ rewards over zone features; per window, the reward weights of the ±10 s traject
 features. Kept only if it improves roles v2 in the grouped CV; it does (`roles.model: v2_irl`).
 
 **Eval.** IDF1 / ID switches / MOTA (motmetrics) vs sparse GT boxes labelled by team (IDs compared
-as team numbers); position error at reference points; sanity (in-field fraction, speeds, identified
+as team numbers); position error at reference points; calibration
+leave-one-out (each tag/landmark dropped, camera refitted, its pixels back-projected at its height:
+horizontal error in m); sanity (in-field fraction, speeds, identified
 and locked fractions).
 
 ## 5. CLI
@@ -181,6 +183,7 @@ python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM
 python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render]
 python -m frctrack eval --run runs/K
 python -m frctrack reassign --run runs/K                            # re-solve identities from tracklog.npz
+python -m frctrack eval-calibration                                 # leave-one-out position error per event
 python -m frctrack analyze --run runs/K
 python -m frctrack label-roles | train-roles | validate-roles
 ```
