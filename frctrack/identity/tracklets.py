@@ -277,3 +277,33 @@ def frame_identities(tracklets: list[Tracklet], n_frames: int) -> tuple[np.ndarr
         conf[tl.f0:tl.f1 + 1, tl.tid] = tl.confidence
         locked[tl.f0:tl.f1 + 1, tl.tid] = tl.locked
     return team, conf, locked
+
+
+def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
+    """Tracklets, (F, 6) team index, confidence, locked and tracklet id for a whole match."""
+    tracklets = build_tracklets(log, cfg, fps)
+    assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
+    team_idx, conf, locked = frame_identities(tracklets, log.n_frames)
+    tracklet_id = np.full((log.n_frames, 6), -1)
+    for k, tl in enumerate(tracklets):
+        tracklet_id[tl.f0:tl.f1 + 1, tl.tid] = k
+    return tracklets, team_idx, conf, locked, tracklet_id
+
+
+def save_log(log: TrackLog, path) -> None:
+    """tracklog.npz: everything the offline assignment needs, so identities can be re-solved
+    (`frctrack reassign`) without re-running detection and OCR."""
+    reads = log.reads
+    np.savez_compressed(
+        path, n_frames=log.n_frames, born=log.born, matched=log.matched, pos=log.pos, reacquired=log.reacquired,
+        jumped=log.jumped if log.jumped is not None else np.zeros_like(log.born),
+        read_row=np.array([r[0] for r in reads], int), read_tid=np.array([r[1] for r in reads], int),
+        read_probs=np.array([r[2] for r in reads], float).reshape(len(reads), 3),
+        read_quality=np.array([r[3] for r in reads], float))
+
+
+def load_log(path) -> TrackLog:
+    z = np.load(path)
+    reads = [(int(r), int(t), p, float(q)) for r, t, p, q in
+             zip(z["read_row"], z["read_tid"], z["read_probs"], z["read_quality"])]
+    return TrackLog(int(z["n_frames"]), z["born"], z["matched"], z["pos"], z["reacquired"], z["jumped"], reads)

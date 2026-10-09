@@ -20,7 +20,7 @@ from frctrack.detection.train_detector import detector_weights
 from frctrack.identity.locker import IdentityLocker
 from frctrack.identity.ocr import OcrModel
 from frctrack.identity.schedule import MatchSchedule
-from frctrack.identity.tracklets import TrackLog, assign, build_tracklets, frame_identities
+from frctrack.identity.tracklets import TrackLog, save_log, solve_identities
 from frctrack.ingest.cuts import CutDetector
 from frctrack.ingest.match_clock import ClockError, MatchClock, TimerReader, read_clock
 from frctrack.ingest.video import VideoReader
@@ -182,12 +182,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     # Final identities: offline tracklet assignment.
     tlog = TrackLog(F, np.array(tl_born), np.array(tl_matched), np.array(tl_pos), np.array(tl_reacq),
                     reads=tl_reads, jumped=np.array(tl_jump))
-    tracklets = build_tracklets(tlog, cfg.identity, reader.out_fps)
-    assign(tracklets, lock_p=cfg.identity.lock_p, lock_min_reads=cfg.identity.lock_min_reads)
-    team_idx, conf, locked = frame_identities(tracklets, F)
-    tracklet_id = np.full((F, 6), -1)
-    for k, tl in enumerate(tracklets):
-        tracklet_id[tl.f0:tl.f1 + 1, tl.tid] = k
+    save_log(tlog, out_dir / "tracklog.npz")
+    tracklets, team_idx, conf, locked, tracklet_id = solve_identities(tlog, cfg.identity, reader.out_fps)
     # Positions: RTS smoothing per track over its measurements (filter output when disabled).
     t_arr = np.array(times)
     z_arr, R_arr = np.array(meas_z), np.array(meas_R)

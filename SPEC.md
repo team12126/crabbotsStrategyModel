@@ -140,7 +140,7 @@ Offline RTS smoothing of positions.
 
 **Outputs** (`runs/<match>/`): `tracks.parquet` (+ render/debug columns) and `tracks.csv`
 (`frame, video_t_s, match_time_s, track_id, team, alliance, x_m, y_m, vx, vy, identity_confidence,
-is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography.json`,
+is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography.json`, `tracklog.npz` (identity inputs),
 `annotated.mp4` (second pass, final identities), `run_meta.json`, `eval.json`, `analytics/`.
 
 **Analytics.** Tracks resampled to 10 Hz per team. Interactions: opposite-alliance pairs ≤1.2 m
@@ -151,7 +151,8 @@ Roles in 5 s windows (50% overlap): features (opponent-half fraction, nearest-op
 proximity, teammate proximity, pursuit cosine, interactions initiated, own/opponent scoring-zone and
 source-zone time, zone transitions, path ratio, cyclicity, speed); v1 = config-weighted scores with
 idle by speed; v2 = LightGBM on features + v1 scores (`label_roles.py` labelling tool). Validation:
-Spearman of alliance offensive time vs alliance teleop points.
+Spearman of alliance offensive time vs alliance teleop points, and within each match red-minus-blue
+offensive share vs red-minus-blue teleop points (controls for season scale and tracking coverage).
 
 **IRL (optional, `irl.py`).** Max-entropy IRL on a 1 m grid (9 moves, 0.5 s steps) with linear
 rewards over zone features; per window, the reward weights of the ±10 s trajectory become extra role
@@ -169,13 +170,14 @@ python -m frctrack survey
 python -m frctrack keep --year Y --n N [--heldout] | --matches K...   # full videos
 python -m frctrack autolabel --round R --year Y [--detector NAME --base R0 --frames-from R0]
 python -m frctrack clean-labels --src R --dst Rc                     # drop static field structures
-python -m frctrack train-detector --stage finetune --rounds R... [--epochs --init --name]
+python -m frctrack train-detector --stage finetune --rounds R... [--epochs --init --name --base --batch]
 python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed held-out test set
 python -m frctrack calibrate --match K --t S [--auto] [--points JSON]
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]
 python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM...]
 python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render]
 python -m frctrack eval --run runs/K
+python -m frctrack reassign --run runs/K                            # re-solve identities from tracklog.npz
 python -m frctrack analyze --run runs/K
 python -m frctrack label-roles | train-roles | validate-roles
 ```

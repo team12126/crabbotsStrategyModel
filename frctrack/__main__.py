@@ -528,6 +528,37 @@ def cmd_render(args) -> None:
     print(render_run(cfg, Path(args.run)))
 
 
+def cmd_reassign(args) -> None:
+    """Re-solve a finished run's final identities from its tracklog.npz with the current identity
+    config (no detection or OCR), rewrite tracks and re-evaluate."""
+    import numpy as np
+    import pandas as pd
+
+    from frctrack.identity.tracklets import load_log, solve_identities
+    from frctrack.output.writer import read_tracks, write_tracks
+
+    cfg = _setup(args)
+    run_dir = Path(args.run)
+    meta = json.loads((run_dir / "run_meta.json").read_text())
+    log = load_log(run_dir / "tracklog.npz")
+    tracklets, team_idx, conf, locked, tracklet_id = solve_identities(log, cfg.identity, meta["fps"])
+    df = read_tracks(run_dir)
+    rr, kk = df.groupby("frame").ngroup().to_numpy(), df["track_id"].to_numpy()
+    if len(df) != log.n_frames * 6:
+        raise RuntimeError(f"{run_dir}: tracks do not match tracklog.npz")
+    ti = team_idx[rr, kk]
+    teams = meta["schedule"]
+    df["team"] = pd.array([teams[a][j] if j >= 0 else None for a, j in zip(df["alliance"], ti)], dtype="Int64")
+    df["identity_confidence"] = np.where(ti >= 0, conf[rr, kk], 0.0)
+    df["is_locked"] = locked[rr, kk] & (ti >= 0)
+    df["tracklet"] = tracklet_id[rr, kk]
+    write_tracks(df, run_dir)
+    meta["n_tracklets"] = len(tracklets)
+    meta["eval"] = evaluate_run(cfg, args, run_dir)
+    (run_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
+    print(json.dumps(meta["eval"], indent=2))
+
+
 def cmd_eval(args) -> None:
     cfg = _setup(args)
     print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
@@ -659,6 +690,9 @@ def main(argv: list[str] | None = None) -> None:
     rd.add_argument("--run", required=True)
     rd.set_defaults(func=cmd_render)
 
+    ra = sub.add_parser("reassign", help="re-solve final identities of a run from its tracklog.npz")
+    ra.add_argument("--run", required=True)
+    ra.set_defaults(func=cmd_reassign)
     e = sub.add_parser("eval", help="metrics for a run directory")
     e.add_argument("--run", required=True)
     e.set_defaults(func=cmd_eval)

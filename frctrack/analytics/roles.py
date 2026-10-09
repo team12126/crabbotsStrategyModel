@@ -221,22 +221,36 @@ def teleop_points(score_breakdown: dict, alliance: str) -> float | None:
 
 def validate_against_scores(runs: list[tuple[str, pd.DataFrame, dict]]) -> dict:
     """Spearman correlation between alliance-summed offensive time (s) and alliance teleop points.
+    Also within each match (controls for event, season scale and tracking coverage): red minus blue
+    offensive share of the alliance's role windows vs red minus blue teleop points.
     `runs`: (match_key, roles windows, TBA match JSON with score_breakdown)."""
     from scipy.stats import spearmanr
 
-    xs, ys = [], []
+    xs, ys, dx, dy = [], [], [], []
     for _, w, match in runs:
         if not len(w):
             continue
         step = float((w["t1"] - w["t0"]).median())
+        share, pts_of = {}, {}
         for alliance in ("red", "blue"):
             pts = teleop_points(match.get("score_breakdown"), alliance)
             if pts is None:
                 continue
-            off = w[(w["alliance"] == alliance) & (w["role"] == "offensive")]
+            a = w[w["alliance"] == alliance]
+            off = a[a["role"] == "offensive"]
             xs.append(len(off) * step / 2)          # windows overlap 50%
             ys.append(pts)
+            if len(a):
+                share[alliance], pts_of[alliance] = len(off) / len(a), pts
+        if len(share) == 2:
+            dx.append(share["red"] - share["blue"])
+            dy.append(pts_of["red"] - pts_of["blue"])
     if len(xs) < 4:
         return {"n_alliances": len(xs), "spearman": None, "p": None}
     r, p = spearmanr(xs, ys)
-    return {"n_alliances": len(xs), "spearman": float(r), "p": float(p)}
+    out = {"n_alliances": len(xs), "spearman": float(r), "p": float(p)}
+    if len(dx) >= 4:
+        rw, pw = spearmanr(dx, dy)
+        out.update({"n_matches": len(dx), "within_match_spearman": float(rw), "within_match_p": float(pw),
+                    "sign_agreement": float(np.mean(np.sign(dx) == np.sign(dy)))})
+    return out
