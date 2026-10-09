@@ -262,6 +262,9 @@ def cmd_autolabel(args) -> None:
     matches = [r["match_key"] for r in manifest.query(
         "SELECT match_key FROM matches WHERE year=? AND download_status IN ('frames_done','kept') "
         "AND quality_tier IN ('tier_a','tier_b') ORDER BY match_key", (args.year,)) if r["match_key"] not in held]
+    if args.new_only:            # matches with labels in no round yet (e.g. newly imported videos)
+        labelled = {d.name for d in (cfg.data / "labels" / "detect").glob("*/*") if d.is_dir()}
+        matches = [mk for mk in matches if mk not in labelled]
     season = seasons[args.year]
     picked = []
     for mk in matches:
@@ -1020,6 +1023,7 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--round", required=True)
     a.add_argument("--year", type=int, help="season to label (harvested frames); not needed with --survey")
     a.add_argument("--survey", action="store_true", help="label the season-survey frames of every season")
+    a.add_argument("--new-only", action="store_true", help="only matches without labels in any round")
     a.add_argument("--per-match", type=int, default=25)
     a.add_argument("--detector", help="data/models/detector/<name>: use a trained detector instead of the bootstrap")
     a.add_argument("--base", help="label round whose boxes are kept; detector boxes are added (self-training)")
