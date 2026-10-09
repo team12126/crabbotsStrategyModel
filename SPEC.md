@@ -117,7 +117,10 @@ Mahalanobis-normalised distance + appearance (HSV histogram, EMA only when unamb
 chi² and by physics (|z − last| ≤ v_max·Δt + margin). Matching cascade: recently matched tracks pick
 first. Duplicates (two tracks on one robot for 0.5 s) release the staler track; an unclaimed
 confident detection for 0.3 s re-acquires a released/duplicate track. Innovation jumps are flagged.
-Offline RTS smoothing of positions.
+Optional visual following (`tracking.follow_max_s` > 0, `follow.py`): a robot the detector misses
+is found again by template matching its last detected appearance near its previous box, for up to
+follow_max_s; followed boxes must pass the gate, never take another detection's spot, are not read
+by OCR, and count with inflated measurement noise. Offline RTS smoothing of positions.
 
 **Identity.**
 * OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest
@@ -145,7 +148,7 @@ Offline RTS smoothing of positions.
 **Outputs** (`runs/<match>/`): `tracks.parquet` (+ render/debug columns) and `tracks.csv`
 (`frame, video_t_s, match_time_s, track_id, team, alliance, x_m, y_m, vx, vy, identity_confidence,
 is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography.json`, `tracklog.npz` (identity inputs),
-`annotated.mp4` (second pass, final identities), `run_meta.json`, `eval.json`, `analytics/`.
+`annotated.mp4` (second pass, final identities; undetected robots as dashed boxes at the predicted position), `run_meta.json`, `eval.json`, `analytics/`.
 
 **Analytics.** Tracks resampled to 10 Hz per team. Interactions: opposite-alliance pairs ≤1.2 m
 for ≥0.5 s (gaps ≤0.3 s bridged), midpoint, duration, `likely_contact` (a robot's speed drops below
