@@ -90,7 +90,7 @@ overrides. Videos without an overlay (phone/fisheye) are not processed.
 (f, R, t, radial k1; principal point = view centre) is fitted to: AprilTag corners detected
 automatically over ~40 frames (pupil-apriltags + OpenCV, medians, stability-filtered; poses from
 the WPILib field layout), hand-marked tag centres where tags are too small, and points along the
-centre-line tape (peak-snapped). Fits are rejected unless the camera position is plausible. Per frame,
+centre-line tape (peak-snapped). Fits are rejected unless the camera position is plausible (2-40 m high, off the carpet). Per frame,
 SIFT+RANSAC registers the frame to the best reference (composite overlay layouts and zooms are image
 homographies; other cameras fail to register → robots coast), every 30 frames (fixed) or 5 (moving)
 and on cuts, EMA-smoothed. Pixel→floor = undistort → exact floor homography; the measurement

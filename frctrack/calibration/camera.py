@@ -219,7 +219,7 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
     return best
 
 
-def plausible(cam: Camera, min_height: float = 1.5, max_height: float = 40.0, max_dist: float = 80.0) -> bool:
+def plausible(cam: Camera, min_height: float = 2.0, max_height: float = 40.0, max_dist: float = 80.0) -> bool:
     """Broadcast cameras sit above the floor, off the carpet and within an arena's distance; this
     rejects degenerate fits (e.g. collinear tags) that reach a low residual anyway."""
     x, y, z = cam.position()
