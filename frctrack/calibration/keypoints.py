@@ -123,8 +123,10 @@ def fit_from_keypoints(points: dict[str, np.ndarray], field: Field, size: tuple[
     if len(points) < 6:
         return None
     w, h = size
+    # The principal point is the view's centre: the whole frame, unless no keypoint reaches the lower 30%
+    # of it (composite layouts with inset views below the main camera view).
     ys = np.array([p[1] for p in points.values()])
-    bottom = float(min(h, ys.max() + 0.05 * h))
+    bottom = float(h) if ys.max() > 0.7 * h else float(min(h, ys.max() + 0.05 * h))
     region = [[0, 0], [w, 0], [w, bottom], [0, bottom]]
     try:
         cam, rms, _ = fit_camera_robust({k: v.tolist() for k, v in points.items()}, season_points(field), {},

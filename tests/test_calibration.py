@@ -126,3 +126,21 @@ def test_leave_one_out_error_is_small_for_a_consistent_reference(field):
     rows = loo_errors(Reference("synthetic", np.zeros((720, 1280, 3), np.uint8), true, 0.0, reg, pts, {}), P3)
     assert len(rows) == 6
     assert summarize(rows)["p90_m"] < 0.02
+
+
+def test_keypoint_labels_only_tags_facing_the_camera(field):
+    from frctrack.calibration.camera import FloorMap
+    from frctrack.calibration.keypoints import fit_from_keypoints, frame_keypoints
+    from frctrack.calibration.reference import FrameCalibration, Reference
+
+    cam = look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0], f=1050)
+    reg = np.array([[0, 0], [1280, 0], [1280, 720], [0, 720]], float)
+    ref = Reference("synthetic", np.zeros((720, 1280, 3), np.uint8), cam, 0.0, reg, {}, {})
+    kp = frame_keypoints(FrameCalibration(FloorMap(cam), ref), field, (1280, 720))
+    yaw = {i: round(np.degrees(2 * np.arctan2(p[6], p[3]))) % 360 for i, p in field.apriltags.items()}
+    tags = {int(k[3:]) for k in kp if k.startswith("tag")}
+    assert tags and all(yaw[i] != 90 for i in tags)                 # +y-facing tags face away from a -y camera
+    assert any(yaw[i] == 270 for i in tags) and "center_y0" in kp
+    pts = {k: np.array(v) for k, v in kp.items()}
+    cam2, rms, region = fit_from_keypoints(pts, field, (1280, 720))
+    assert rms < 1.0 and np.linalg.norm(cam2.position() - cam.position()) < 0.2
