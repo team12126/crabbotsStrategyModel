@@ -217,6 +217,18 @@ python -m frctrack label-roles | train-roles | validate-roles
 | 9 | Role timelines plausible; v2 beats v1 on held-out labelled windows |
 | 10 | Optional IRL: kept only if it beats roles v2 |
 
+Current results (2026-10-09; held-out = `splits/heldout.yaml`, never trained on):
+
+| Area | Result |
+|---|---|
+| Harvest | 2,559 events / 220,587 matches crawled (2005–2026), 3,144 selected; harvest continues through YouTube bot-check cool-downs |
+| Detector (gold, held-out frames) | v2 (YOLO11s, hand labels ×8) mAP50 0.553 vs v1 0.457; YOLO11m 0.538 (not adopted); robot recall 0.73 at conf 0.1 |
+| Calibration | leave-one-out field-position error median 6.4 cm, p90 41 cm (108 tag/landmark groups, 15 events) |
+| Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
+| OCR v3 | val top-1 0.877 (1.000 at quality ≥ 0.2, 27% of reads); gold crops 0.709 |
+| Identity (held-out) | 93.1% of 306 hand-labelled robot boxes (7 matches) shown with the correct team; synthetic suite 0 swaps / 200 scenarios |
+| Roles | 251 labelled windows / 17 matches, grouped CV macro-F1: v1 0.486, v2 0.646, v2 + IRL 0.691 (IRL kept) |
+
 Unit + synthetic tests: TBA parsing/manifest/resume/budget, config, match clock, calibration (camera
 fit, tags, floor map), Kalman/gating/cascade/coasting, locker, tracklets, analytics, 200-scenario
 identity suite.
