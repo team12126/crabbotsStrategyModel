@@ -212,6 +212,30 @@ def cmd_autolabel(args) -> None:
     from frctrack.detection.dataset import heldout_matches
 
     held = heldout_matches(cfg.data)
+    if args.survey:
+        # Season-survey frames (data/survey/<year>/frames/<match>/<nn>.jpg, every season): a video-frame
+        # round, so images are copied next to the labels; each season with its own overlay masks.
+        import shutil
+
+        from frctrack.detection.dataset import image_dir
+
+        n = 0
+        for year in sorted(seasons):
+            picked = []
+            for img in sorted((cfg.data / "survey" / str(year) / "frames").glob("*/*.jpg")):
+                mk = img.parent.name
+                if mk in held:
+                    continue
+                dst = image_dir(cfg.data, args.round) / mk / f"{int(img.stem):06d}.jpg"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if not dst.exists():
+                    shutil.copy2(img, dst)
+                picked.append((mk, int(img.stem), dst))
+            if picked:
+                n += len(run_round(cfg.data, picked, args.round, seasons[year].overlay_masks, detector, args.base,
+                                   args.keep_conf))
+        print(f"{n} survey frames labeled into {label_dir(cfg.data, args.round)}")
+        return
     matches = [r["match_key"] for r in manifest.query(
         "SELECT match_key FROM matches WHERE year=? AND download_status IN ('frames_done','kept') "
         "AND quality_tier IN ('tier_a','tier_b') ORDER BY match_key", (args.year,)) if r["match_key"] not in held]
@@ -614,7 +638,8 @@ def main(argv: list[str] | None = None) -> None:
 
     a = sub.add_parser("autolabel", help="pre-annotate harvested frames (r0: zero-shot bootstrap)")
     a.add_argument("--round", required=True)
-    a.add_argument("--year", type=int, required=True)
+    a.add_argument("--year", type=int, help="season to label (harvested frames); not needed with --survey")
+    a.add_argument("--survey", action="store_true", help="label the season-survey frames of every season")
     a.add_argument("--per-match", type=int, default=25)
     a.add_argument("--detector", help="data/models/detector/<name>: use a trained detector instead of the bootstrap")
     a.add_argument("--base", help="label round whose boxes are kept; detector boxes are added (self-training)")

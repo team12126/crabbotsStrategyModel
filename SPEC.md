@@ -105,7 +105,9 @@ projected through the camera (hub nets). Labels: round r0 is bootstrapped withou
 (Grounding DINO on overlapping 2x tiles, overlay masks, static suppression, clear bumper colour);
 later rounds self-train (detector boxes added where they overlap no label, static boxes cleaned),
 and hand rounds mark robots by their bumper's ground contact point: the event camera turns the
-point into a robot-cylinder box (`hand`, oversampled in training). CVAT can correct any round.
+point into a robot-cylinder box (`hand`, oversampled in training). Older seasons (2005-2024) get
+bootstrap labels on the season-survey frames (`--survey`) until their harvest frames arrive. CVAT
+can correct any round.
 Evaluation is on `gold`: hand-labelled frames of the held-out matches only.
 
 **Tracking** (`tracking/tracker.py`). Exactly 3 red + 3 blue slots, born on the first confident
@@ -176,6 +178,7 @@ python -m frctrack harvest --years 2005-2026 [--pilot] [--crawl-only]   # bot-ch
 python -m frctrack survey
 python -m frctrack keep --year Y --n N [--heldout] | --matches K...   # full videos
 python -m frctrack autolabel --round R --year Y [--detector NAME --base R0 --frames-from R0]
+python -m frctrack autolabel --round R --survey                    # survey frames of every season
 python -m frctrack clean-labels --src R --dst Rc                     # drop static field structures
 python -m frctrack train-detector --stage finetune --rounds R... [--epochs --init --name --base --batch]
 python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed held-out test set
