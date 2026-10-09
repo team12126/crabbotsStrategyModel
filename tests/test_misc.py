@@ -62,3 +62,31 @@ def test_teleop_points_and_validation():
                                                        "blue": {"teleopPoints": 10 * (8 - 2 * i) - i}}}))
     out = validate_against_scores(runs)
     assert out["n_alliances"] == 8 and out["spearman"] > 0.9
+
+
+def test_replay3d_states_labels_and_poses():
+    import base64
+    from pathlib import Path
+
+    from frctrack.calibration.field import load_field
+    from frctrack.output.replay3d import PREDICTED, SEEN, UNSEEN, build_replay
+
+    field = load_field(Path(__file__).resolve().parents[1] / "config", 2026, "fields/2026.yaml")
+    rows = []
+    for f in range(20):                                   # 2 s at 10 fps, 6 slots
+        for k in range(6):
+            born = k != 5 or f >= 10                      # slot 5 appears after 1 s
+            rows.append({"frame": f, "match_time_s": f / 10, "track_id": k, "alliance": "red" if k < 3 else "blue",
+                         "x_m": 1.0 + k if born else np.nan, "y_m": 2.0 if born else np.nan,
+                         "team": (100 + k) if born and (k != 0 or f >= 5) else pd.NA,
+                         "is_coasting": k == 1})
+    t = pd.DataFrame(rows).astype({"team": "Int64"})
+    meta = {"match_key": "2026test_qm1", "schedule": {"red": [100, 101, 102], "blue": [103, 104, 105]},
+            "clock": {"auto_start_s": 0.0, "teleop_start_s": 23.0, "auto_s": 20.0, "teleop_s": 140.0}}
+    r = build_replay(t, meta, field, None, hz=10.0)
+    st = np.frombuffer(base64.b64decode(r["body_state"]), np.int8).reshape(r["frames"], 6)
+    pos = np.frombuffer(base64.b64decode(r["body_pos"]), np.int16).reshape(r["frames"], 6, 3) / 1000
+    assert st[0, 0] == SEEN and st[0, 1] == PREDICTED and st[0, 5] == UNSEEN and st[-1, 5] == SEEN
+    assert np.allclose(pos[-1, 2, :2], [3.0, 2.0]) and np.allclose(pos[0, 5, :2], [6.0, 2.0])   # held before first seen
+    assert r["labels"][0][0][1] == "?" and r["labels"][0][-1][1] == "100" and r["labels"][5][0][1] == ""
+    assert "scores" not in r and r["static"]["mj_field"] and len(r["static"]["bodies"]) == 6

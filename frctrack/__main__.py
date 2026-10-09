@@ -28,6 +28,15 @@ def _setup(args) -> Config:
     return cfg
 
 
+def _match_json(cfg: Config, match_key: str) -> dict | None:
+    """The Blue Alliance's match record (final score) for 3D replays; None when unavailable."""
+    try:
+        return _tba(cfg).get(f"/match/{match_key}")
+    except Exception as e:  # noqa: BLE001  (no API key, offline: the replay just has no score)
+        logging.getLogger(__name__).warning("no TBA match record for %s: %s", match_key, e)
+        return None
+
+
 def _override(cfg: Config, item: str) -> Config:
     """`section.key=value` (value parsed as YAML), e.g. detection.conf_low=0.05."""
     import yaml
@@ -546,7 +555,8 @@ def cmd_run(args) -> None:
     if field is not None and meta["space"] == "field":
         from frctrack.analytics.report import analyze
 
-        meta["analytics"] = analyze(cfg, field, runs / args.match, render_mp4=not args.no_render)
+        meta["analytics"] = analyze(cfg, field, runs / args.match, render_mp4=not args.no_render,
+                                    match_json=_match_json(cfg, args.match))
     (runs / args.match / "run_meta.json").write_text(json.dumps(meta, indent=2))
     print(json.dumps(meta, indent=2))
 
@@ -556,7 +566,8 @@ def cmd_analyze(args) -> None:
 
     cfg = _setup(args)
     run_dir = Path(args.run)
-    print(json.dumps(analyze(cfg, _field(args, int(run_dir.name[:4])), run_dir, not args.no_mp4), indent=2))
+    print(json.dumps(analyze(cfg, _field(args, int(run_dir.name[:4])), run_dir, not args.no_mp4,
+                             _match_json(cfg, run_dir.name)), indent=2))
 
 
 def evaluate_run(cfg: Config, args, run_dir: Path) -> dict:
@@ -636,6 +647,31 @@ def cmd_eval_calibration(args) -> None:
            "groups": rows}
     (cfg.data / "calib" / "accuracy.json").write_text(json.dumps(out, indent=2))
     print(json.dumps({k: out[k] for k in ("overall", "events")}, indent=2))
+
+
+def cmd_replay3d(args) -> None:
+    """One 3D viewer (brAIn) with the given runs as selectable replays."""
+    import pandas as pd
+
+    from frctrack.output.replay3d import build_replay, write_viewer
+
+    cfg = _setup(args)
+    if cfg.paths.brain is None:
+        raise SystemExit("set paths.brain in config.yaml to a brAIn checkout")
+    reps = []
+    for run in map(Path, args.runs):
+        if not (run / "tracks.parquet").exists():
+            continue
+        meta = json.loads((run / "run_meta.json").read_text())
+        if meta.get("space") != "field":
+            continue
+        rep = run / "analytics" / "replay3d.json"
+        rep.parent.mkdir(exist_ok=True)
+        rep.write_text(json.dumps(build_replay(pd.read_parquet(run / "tracks.parquet"), meta, _field(args, int(run.name[:4])),
+                                               cfg.paths.brain, cfg.analytics.hz, _match_json(cfg, run.name)),
+                                  separators=(",", ":")))
+        reps.append(rep)
+    print(write_viewer(reps, Path(args.out), cfg.paths.brain), f"({len(reps)} matches)")
 
 
 def cmd_eval(args) -> None:
@@ -778,6 +814,10 @@ def main(argv: list[str] | None = None) -> None:
     mt.add_argument("--round", required=True)
     mt.add_argument("--per-match", type=int, default=40)
     mt.set_defaults(func=cmd_mine_tracks)
+    r3 = sub.add_parser("replay3d", help="3D viewer (brAIn) with several runs as selectable replays")
+    r3.add_argument("--runs", nargs="+", required=True)
+    r3.add_argument("--out", required=True)
+    r3.set_defaults(func=cmd_replay3d)
     ra = sub.add_parser("reassign", help="re-solve final identities of a run from its tracklog.npz")
     ra.add_argument("--run", required=True)
     ra.set_defaults(func=cmd_reassign)

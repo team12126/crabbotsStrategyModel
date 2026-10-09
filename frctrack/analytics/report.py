@@ -11,7 +11,7 @@ from frctrack.calibration.field import Field
 from frctrack.config import Config
 
 
-def analyze(cfg: Config, field: Field, run_dir: Path, render_mp4: bool = True) -> dict:
+def analyze(cfg: Config, field: Field, run_dir: Path, render_mp4: bool = True, match_json: dict | None = None) -> dict:
     tracks = pd.read_parquet(run_dir / "tracks.parquet")
     meta = json.loads((run_dir / "run_meta.json").read_text())
     out = run_dir / "analytics"
@@ -48,8 +48,17 @@ def analyze(cfg: Config, field: Field, run_dir: Path, render_mp4: bool = True) -
     events = [{"t0": e.start_s, "t1": e.end_s, "a": e.team_a, "b": e.team_b, "x": e.mid_x, "y": e.mid_y}
               for e in inter.itertuples()]
     field_map.replay_html(tl, field, out / "field_map.html", match, a.trail_s, events)
+    viewer = None
+    if cfg.paths.brain is not None and (cfg.paths.brain / "scripts" / "build_replay_viewer.py").exists():
+        # 3D replay in brAIn's viewer (field model, robots with team labels, match clock).
+        from frctrack.output.replay3d import build_replay, write_viewer
+
+        rep = out / "replay3d.json"
+        rep.write_text(json.dumps(build_replay(tracks, meta, field, cfg.paths.brain, a.hz, match_json),
+                                  separators=(",", ":")))
+        viewer = str(write_viewer([rep], out / "replay3d.html", cfg.paths.brain))
     if render_mp4:
         field_map.replay_mp4(tl, field, out / "field_map.mp4", a.trail_s, match)
     return {"interactions": len(inter), "likely_contact": int(inter["likely_contact"].sum()) if len(inter) else 0,
             "traffic": len(traffic), "role_windows": len(feats),
-            "roles_model": cfg.roles.model if model.exists() else "v1"}
+            "roles_model": cfg.roles.model if model.exists() else "v1", "replay3d": viewer}

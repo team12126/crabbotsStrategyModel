@@ -153,7 +153,12 @@ is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography
 **Analytics.** Tracks resampled to 10 Hz per team. Interactions: opposite-alliance pairs ≤1.2 m
 for ≥0.5 s (gaps ≤0.3 s bridged), midpoint, duration, `likely_contact` (a robot's speed drops below
 half its mean of the previous second); same-alliance → `traffic.csv`; KDE heatmap; team-pair matrix.
-Field map: OpenCV replay MP4 and one offline HTML (canvas, play/speed, scrubbable timeline).
+Field map: OpenCV replay MP4 and one offline HTML (canvas, play/speed, scrubbable timeline). 3D replay
+(`output/replay3d.py`, when `paths.brain` points to a brAIn checkout): the run in brAIn's replay format,
+built into brAIn's 3D viewer (`analytics/replay3d.html`; `frctrack replay3d` combines runs): 2025 on
+brAIn's CAD-fitted REEFSCAPE field, other seasons on boxes from the field config; six robot bodies
+labelled with their team numbers, translucent while predicted (not detected), hidden until first
+seen; match clock phases and TBA's final score. Robot orientation is not tracked.
 Roles in 5 s windows (50% overlap): features (opponent-half fraction, nearest-opponent distance and
 proximity, teammate proximity, pursuit cosine, interactions initiated, own/opponent scoring-zone and
 source-zone time, zone transitions, path ratio, cyclicity, speed, coasting fraction); idle = slow while
@@ -201,6 +206,7 @@ python -m frctrack eval --run runs/K
 python -m frctrack reassign --run runs/K                            # re-solve identities from tracklog.npz
 python -m frctrack eval-calibration                                 # leave-one-out position error per event
 python -m frctrack analyze --run runs/K
+python -m frctrack replay3d --runs runs/* --out runs/replays3d.html     # brAIn 3D viewer, all matches
 python -m frctrack label-roles | train-roles | validate-roles
 ```
 

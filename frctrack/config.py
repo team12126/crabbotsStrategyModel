@@ -17,6 +17,7 @@ class ConfigError(ValueError):
 class PathsConfig:
     data: Path
     runs: Path
+    brain: Path | None = None          # brAIn checkout: its 3D replay viewer shows tracked matches
 
 
 @dataclass(frozen=True)
@@ -306,6 +307,8 @@ def load_config(path: Path) -> Config:
     paths = PathsConfig(
         data=cfg.paths.data if cfg.paths.data.is_absolute() else base / cfg.paths.data,
         runs=cfg.paths.runs if cfg.paths.runs.is_absolute() else base / cfg.paths.runs,
+        brain=None if cfg.paths.brain is None else
+        (cfg.paths.brain if cfg.paths.brain.is_absolute() else base / cfg.paths.brain),
     )
     return Config(**{**{f.name: getattr(cfg, f.name) for f in fields(cfg)}, "paths": paths})
 

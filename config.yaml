@@ -1,6 +1,7 @@
 paths:
   data: Y:/crabbotsAI/frctrack_data
   runs: runs
+  brain: Y:/crabbotsAI/brAIn-main/brAIn-main   # brAIn checkout (3D replay viewer); omit to skip
 
 tba:
   base_url: https://www.thebluealliance.com/api/v3
