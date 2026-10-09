@@ -365,7 +365,18 @@ function renderPanel() {
   } else if (tab === "teams") {
     if (!PROFILES) { el.innerHTML = '<p class="muted">No team profiles loaded. Run <span class="mono">frctrack profiles</span>; they appear here with <span class="mono">frctrack serve</span>, or open / drop <span class="mono">profiles.json</span>.</p>'; return; }
     const list = PROFILES.teams.filter(t => t.season === R.field.season);
-    el.innerHTML = `<p class="muted">${list.length} teams in ${R.field.season}. Click one to show where it drives (heatmap, its own alliance wall on the left) and its auto paths.</p>`
+    const sel = list.find(t => t.team === teamSel), pct = v => v == null ? "–" : Math.round(100 * v) + "%", val = (v, u = "") => v == null ? "–" : v + u;
+    const card = sel ? `<div style="border:1px solid #ffb627;border-radius:4px;padding:8px 10px;margin-bottom:10px">
+      <b style="font-size:16px">${sel.team}</b> <span class="muted mono">${sel.matches.length} match${sel.matches.length > 1 ? "es" : ""} · ${Math.round(sel.seconds)} s tracked</span>
+      <table style="width:100%;margin-top:6px;font-variant-numeric:tabular-nums">
+        <tr><td class="muted">points / match (≈)</td><td style="text-align:right">${val(sel.points_est_per_match)}</td></tr>
+        <tr><td class="muted">cycles / match</td><td style="text-align:right">${val(sel.cycles_per_match)}</td></tr>
+        <tr><td class="muted">cycle time</td><td style="text-align:right">${val(sel.cycle_s, " s")}</td></tr>
+        <tr><td class="muted">… free / defended</td><td style="text-align:right">${val(sel.cycle_s_free, " s")} / ${val(sel.cycle_s_defended, " s")}</td></tr>
+        <tr><td class="muted">contacts / match</td><td style="text-align:right">${val(sel.contacts_per_match)}</td></tr>
+        ${Object.entries(sel.roles).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td class="muted">${k}</td><td style="text-align:right">${pct(v)}</td></tr>`).join("")}
+      </table><p class="muted mono" style="margin:6px 0 0">${sel.matches.join(" · ")}</p></div>` : "";
+    el.innerHTML = card + `<p class="muted">${list.length} teams in ${R.field.season}. Click one to show where it drives (heatmap, its own alliance wall on the left) and its auto paths.</p>`
       + list.map(t => `<div class="row" data-team="${t.team}"><span class="dot" style="background:${teamSel === t.team ? "#ffb627" : "#2a3340"}"></span>
         <span><b>${t.team}</b> <span class="muted mono">${t.matches.length} match${t.matches.length > 1 ? "es" : ""}${t.points_est_per_match != null ? " · ≈" + t.points_est_per_match + " pts" : ""}</span></span>
         <span class="mono muted">${Object.entries(t.roles).sort((a, b) => b[1] - a[1]).slice(0, 1).map(([k, v]) => k + " " + Math.round(100 * v) + "%").join("")}</span></div>`).join("");

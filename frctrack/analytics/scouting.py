@@ -5,8 +5,10 @@ that were inside its scoring zone during the `lead_s` before the increase (equal
 robot there stay unattributed (also fouls by the opponent, which add to this score). An estimate: the
 overlay score is per alliance, robots are not observed scoring.
 
-Profiles (all runs): per team, matches, field occupancy (10 cm grid cells at 0.5 m, mirrored so the team's
-own alliance wall is at x = 0), autonomous paths (mirrored), role shares, contacts, estimated points.
+Profiles (all runs): per team, matches, field occupancy (0.5 m cells, mirrored so the team's own alliance
+wall is at x = 0), autonomous paths (mirrored), role shares, contacts, estimated points, and teleop scoring
+cycles (scoring zone -> source zone -> scoring zone): count, median duration, and median duration with and
+without an opponent close by (defense effect).
 """
 from __future__ import annotations
 
@@ -62,6 +64,36 @@ def points_per_team(attr: pd.DataFrame) -> dict[int, float]:
     return out
 
 
+def cycles(tl: Timeline, k: int, field: Field, min_s: float = 1.0, defend_m: float = 1.5,
+           defend_s: float = 1.0) -> list[dict]:
+    """Scoring cycles of robot k: from leaving its scoring zone, through its source zone, back into the
+    scoring zone. Each: start, end, duration, defended (an opponent within `defend_m` for >= `defend_s`)."""
+    a = tl.alliances[k]
+    p = tl.pos[:, k]
+    ok = np.isfinite(p).all(axis=1)
+    lab = np.full(len(p), "", object)
+    for i in np.where(ok)[0]:
+        lab[i] = "S" if field.in_zone(p[i], a, "scoring") else "N" if field.in_zone(p[i], a, "source") else "-"
+    opp = [j for j in range(len(tl.teams)) if tl.alliances[j] != a]
+    near = np.zeros(len(p), bool)
+    for j in opp:
+        d = np.linalg.norm(tl.pos[:, j] - p, axis=1)
+        near |= np.nan_to_num(d, nan=99.0) < defend_m
+    out, left_s, seen_n = [], None, False
+    for i in range(1, len(p)):
+        if lab[i - 1] == "S" and lab[i] not in ("S", ""):
+            left_s, seen_n = i, False
+        elif lab[i] == "N" and left_s is not None:
+            seen_n = True
+        elif lab[i] == "S" and lab[i - 1] != "S" and left_s is not None and seen_n:
+            dur = float(tl.t[i] - tl.t[left_s])
+            if dur >= min_s:
+                out.append({"t0": float(tl.t[left_s]), "t1": float(tl.t[i]), "duration": dur,
+                            "defended": bool(near[left_s:i].sum() * (tl.t[1] - tl.t[0]) >= defend_s)})
+            left_s, seen_n = None, False
+    return out
+
+
 def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0) -> dict:
     teams: dict[int, dict] = {}
     for run in runs:
@@ -91,7 +123,7 @@ def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0)
             q = mirror(p[ok], alliance, field, left)
             pr = teams.setdefault(int(team), {"team": int(team), "season": year, "matches": [], "seconds": 0.0,
                                               "grid": np.zeros((nx, ny)), "auto_paths": [], "roles": {}, "contacts": 0,
-                                              "points_est": 0.0, "points_matches": 0})
+                                              "points_est": 0.0, "points_matches": 0, "cycles": []})
             pr["matches"].append(run.name)
             pr["seconds"] += ok.sum() / hz
             ix = np.clip((q[:, 0] / CELL_M).astype(int), 0, nx - 1)
@@ -104,6 +136,7 @@ def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0)
             for role, n in roles[roles["team"] == team]["role"].value_counts().items():
                 pr["roles"][role] = pr["roles"].get(role, 0) + int(n)
             pr["contacts"] += int(((inter["team_a"] == team) | (inter["team_b"] == team)).sum())
+            pr["cycles"] += [(c["duration"], c["defended"]) for c in cycles(tl, k, field) if c["t0"] > auto_s]
             if scores is not None:
                 pr["points_est"] += pts.get(int(team), 0.0)
                 pr["points_matches"] += 1
@@ -115,6 +148,13 @@ def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0)
         pr["occupancy"] = {"cell_m": CELL_M, "grid": np.round(g / max(1e-9, g.sum()), 4).tolist()}
         pr["points_est_per_match"] = round(pr["points_est"] / pr["points_matches"], 1) if pr["points_matches"] else None
         pr["contacts_per_match"] = round(pr["contacts"] / len(pr["matches"]), 2)
+        cyc = pr.pop("cycles")
+        free = [d for d, dfd in cyc if not dfd]
+        held = [d for d, dfd in cyc if dfd]
+        pr["cycles_per_match"] = round(len(cyc) / len(pr["matches"]), 1)
+        pr["cycle_s"] = round(float(np.median([d for d, _ in cyc])), 1) if cyc else None
+        pr["cycle_s_free"] = round(float(np.median(free)), 1) if free else None
+        pr["cycle_s_defended"] = round(float(np.median(held)), 1) if held else None
         pr["seconds"] = round(pr["seconds"], 1)
         pr["points_est"] = round(pr["points_est"], 1)
         out.append(pr)

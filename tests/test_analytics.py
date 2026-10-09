@@ -147,3 +147,20 @@ def test_scoring_attribution_credits_robots_in_their_scoring_zone():
     assert points_per_team(a) == {1678: 7.0}
     m = mirror(np.array([[1.0, 2.0]]), "red", field)
     assert np.allclose(m, [[field.length - 1.0, field.width - 2.0]])
+
+
+def test_cycles_and_defense():
+    from frctrack.analytics.interactions import Timeline
+    from frctrack.analytics.scouting import cycles
+
+    field = load_field(CONFIG, 2026, "fields/2026.yaml")
+    t = np.arange(0, 30, 0.1)
+    x = np.where((t % 10) < 5, 2.0, 8.0)          # blue: scoring zone (x<4) for 5 s, neutral zone for 5 s
+    pos = np.full((len(t), 2, 2), np.nan)
+    pos[:, 0, 0], pos[:, 0, 1] = x, 4.0
+    pos[:, 1] = [12.0, 1.0]                        # opponent far away ...
+    pos[(t > 15) & (t < 19), 1] = [8.5, 4.0]       # ... except during the second trip out
+    tl = Timeline(t, np.arange(len(t)), [1678, 254], ["blue", "red"], pos, np.zeros((len(t), 2)))
+    c = cycles(tl, 0, field)
+    assert len(c) == 2 and all(abs(x["duration"] - 5.0) < 0.2 for x in c)
+    assert [x["defended"] for x in c] == [False, True]

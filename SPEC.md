@@ -190,7 +190,9 @@ coverage).
 robots inside their scoring zone in the 2 s before it (`analytics/scoring.csv`, an estimate: robots are
 not observed scoring; opponent fouls also raise a score). `frctrack profiles` aggregates all runs per
 team (`data/profiles.json`): matches, time tracked, occupancy grid (0.5 m, mirrored so the team's
-alliance wall is at x = 0), auto paths, role shares, contacts, estimated points per match. The
+alliance wall is at x = 0), auto paths, role shares, contacts, estimated points per match, teleop
+cycles (scoring zone -> source zone -> scoring zone: count, median time, and with / without an opponent
+within 1.5 m for >= 1 s, i.e. the defense effect). The
 visualizer's Teams tab overlays a team's heatmap and auto paths; recordings carry the attributed
 increases ("+N" over the credited robots).
 
