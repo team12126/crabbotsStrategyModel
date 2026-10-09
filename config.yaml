@@ -120,8 +120,9 @@ analytics:
 roles:
   window_s: 5.0                      # sliding windows of this length ...
   overlap: 0.5                       # ... with this overlap
-  idle_speed_mps: 0.3                # mean speed below this -> idle (v1)
-  model: v2                          # data/models/roles/<name>/model.txt; v1 rules are used when absent
+  idle_speed_mps: 0.3                # mean speed below this -> idle (v1 and v2) ...
+  idle_max_coast: 0.5                # ... when the robot was detected (not coasting) for most of the window
+  model: v2_irl                      # data/models/roles/<name>/model.txt (v2_irl: v2 + IRL reward features, better in CV); v1 rules when absent
   weights:                           # v1: score[role] = sum(weight * normalised feature); argmax
     offensive: {own_scoring_frac: 2.0, cyclicity: 1.5, source_frac: 1.0, opp_half_frac: -1.0, pursuit: -1.0, opp_proximity: -0.5}
     defensive: {opp_half_frac: 1.5, opp_scoring_frac: 1.5, pursuit: 2.0, opp_proximity: 1.5, interactions_initiated: 1.0, own_scoring_frac: -1.0}

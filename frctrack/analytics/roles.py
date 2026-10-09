@@ -18,7 +18,7 @@ from frctrack.config import RolesConfig
 ROLES = ("offensive", "defensive", "support", "idle")
 FEATURES = ["opp_half_frac", "own_half_frac", "opp_dist_m", "opp_proximity", "teammate_proximity", "pursuit",
             "interactions_initiated", "own_scoring_frac", "opp_scoring_frac", "source_frac", "cyclicity",
-            "zone_transitions", "path_ratio", "mean_speed"]
+            "zone_transitions", "path_ratio", "mean_speed", "coast_frac"]
 
 
 def _in_zone(field: Field, xy: np.ndarray, alliance: str, kind: str) -> np.ndarray:
@@ -101,6 +101,8 @@ def window_features(tl: Timeline, field: Field, interactions: pd.DataFrame, cfg:
                 "path_ratio": net / path if path > 1e-6 else 1.0,
                 "cyclicity": float(min(1.0, transitions / 3.0) * 0.5 + (1 - (net / path if path > 1e-6 else 1.0)) * 0.5),
                 "mean_speed": float(np.nanmean(speed)) if np.isfinite(speed).any() else 0.0,
+                # Undetected robots coast in place: stillness then says nothing about the robot.
+                "coast_frac": float(tl.coasting[s:e, k][ok].mean()) if tl.coasting is not None else 0.0,
             })
     return pd.DataFrame(rows)
 
@@ -123,52 +125,75 @@ def v1_scores(feats: pd.DataFrame, cfg: RolesConfig) -> pd.DataFrame:
     return out
 
 
+def is_idle(feats: pd.DataFrame, cfg: RolesConfig) -> pd.Series:
+    """Slow while actually detected (an undetected robot coasts in place, which is not idleness)."""
+    return (feats["mean_speed"] < cfg.idle_speed_mps) & (feats["coast_frac"] <= cfg.idle_max_coast)
+
+
 def v1_predict(feats: pd.DataFrame, cfg: RolesConfig) -> pd.Series:
     sc = v1_scores(feats, cfg)
     role = sc.idxmax(axis=1).str.replace("score_", "", regex=False)
-    role[feats["mean_speed"] < cfg.idle_speed_mps] = "idle"
+    role[is_idle(feats, cfg)] = "idle"
     return role
 
 
-def v2_predict(feats: pd.DataFrame, cfg: RolesConfig, model_path: Path) -> pd.Series:
+def _design(feats: pd.DataFrame, cfg: RolesConfig, cols: list[str]) -> pd.DataFrame:
+    return pd.concat([feats[cols], v1_scores(feats, cfg)], axis=1)
+
+
+def v2_predict(feats: pd.DataFrame, cfg: RolesConfig, model_path: Path, extra: list[str] | None = None) -> pd.Series:
+    """LightGBM over the active roles; idle by the rule."""
     import lightgbm as lgb
 
     booster = lgb.Booster(model_file=str(model_path))
-    X = pd.concat([feats[FEATURES], v1_scores(feats, cfg)], axis=1)
     classes = json.loads((model_path.parent / "classes.json").read_text())
-    return pd.Series([classes[i] for i in booster.predict(X).argmax(axis=1)], index=feats.index)
+    role = pd.Series([classes[i] for i in booster.predict(_design(feats, cfg, FEATURES + list(extra or [])))
+                      .argmax(axis=1)], index=feats.index)
+    role[is_idle(feats, cfg)] = "idle"
+    return role
 
 
 def train_v2(feats: pd.DataFrame, labels: pd.Series, groups: pd.Series, cfg: RolesConfig, out_dir: Path,
-             seed: int = 0, extra: list[str] | None = None) -> dict:
-    """Train LightGBM (features + v1 scores) and compare with v1 by grouped (per match) cross-validation."""
+             seeds: tuple[int, ...] = (0, 1, 2), extra: list[str] | None = None) -> dict:
+    """LightGBM (features + v1 scores) over the active roles (idle is a rule in both v1 and v2), compared
+    with v1 by grouped (per match) cross-validation; macro-F1 over all labelled roles, mean over seeds."""
     import lightgbm as lgb
     from sklearn.metrics import f1_score
     from sklearn.model_selection import GroupKFold
 
     cols = FEATURES + list(extra or [])
-    X = pd.concat([feats[cols], v1_scores(feats, cfg)], axis=1).reset_index(drop=True)
-    y_names = labels.reset_index(drop=True)
-    classes = [r for r in ROLES if r in set(y_names)]
-    y = y_names.map({c: i for i, c in enumerate(classes)}).to_numpy()
-    params = {"objective": "multiclass", "num_class": len(classes), "learning_rate": 0.05, "num_leaves": 15,
-              "min_data_in_leaf": 5, "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1,
-              "lambda_l2": 1.0, "verbose": -1, "seed": seed}
+    feats, y_names, groups = feats.reset_index(drop=True), labels.reset_index(drop=True), groups.reset_index(drop=True)
+    X = _design(feats, cfg, cols)
+    all_classes = [r for r in ROLES if r in set(y_names)]
+    active = y_names != "idle"
+    classes = [r for r in all_classes if r != "idle"]
+    y = y_names.map({c: i for i, c in enumerate(classes)})
+
+    def params(seed: int) -> dict:
+        return {"objective": "multiclass", "num_class": len(classes), "learning_rate": 0.05, "num_leaves": 15,
+                "min_data_in_leaf": 5, "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1,
+                "lambda_l2": 1.0, "verbose": -1, "seed": seed}
+
+    idle = is_idle(feats, cfg).to_numpy()
     n_groups = groups.nunique()
-    pred_v2 = np.empty(len(y), dtype=object)
-    for tr, te in GroupKFold(n_splits=min(5, n_groups)).split(X, y, groups.reset_index(drop=True)):
-        b = lgb.train(params, lgb.Dataset(X.iloc[tr], y[tr]), num_boost_round=200)
-        pred_v2[te] = [classes[i] for i in b.predict(X.iloc[te]).argmax(axis=1)]
-    pred_v1 = v1_predict(feats.reset_index(drop=True), cfg).to_numpy()
-    f1_v1 = f1_score(y_names, pred_v1, average="macro", labels=classes)
-    f1_v2 = f1_score(y_names, pred_v2, average="macro", labels=classes)
-    booster = lgb.train(params, lgb.Dataset(X, y), num_boost_round=200)
+    f1s = []
+    for seed in seeds:
+        pred = np.empty(len(y_names), dtype=object)
+        for tr, te in GroupKFold(n_splits=min(5, n_groups)).split(X, y_names, groups):
+            tr = tr[active.to_numpy()[tr]]
+            b = lgb.train(params(seed), lgb.Dataset(X.iloc[tr], y.iloc[tr].astype(int)), num_boost_round=200)
+            pred[te] = [classes[i] for i in b.predict(X.iloc[te]).argmax(axis=1)]
+        pred[idle] = "idle"
+        f1s.append(f1_score(y_names, pred, average="macro", labels=all_classes))
+    pred_v1 = v1_predict(feats, cfg).to_numpy()
+    f1_v1 = f1_score(y_names, pred_v1, average="macro", labels=all_classes)
+    booster = lgb.train(params(seeds[0]), lgb.Dataset(X[active], y[active].astype(int)), num_boost_round=200)
     out_dir.mkdir(parents=True, exist_ok=True)
     booster.save_model(str(out_dir / "model.txt"))
     (out_dir / "classes.json").write_text(json.dumps(classes))
-    metrics = {"n_windows": int(len(y)), "n_matches": int(n_groups), "macro_f1_v1": float(f1_v1),
-               "macro_f1_v2_cv": float(f1_v2), "class_counts": y_names.value_counts().to_dict(),
-               "features": cols}
+    metrics = {"n_windows": int(len(y_names)), "n_matches": int(n_groups), "macro_f1_v1": float(f1_v1),
+               "macro_f1_v2_cv": float(np.mean(f1s)), "macro_f1_v2_cv_seeds": [float(f) for f in f1s],
+               "class_counts": y_names.value_counts().to_dict(), "features": cols}
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
     return metrics
 

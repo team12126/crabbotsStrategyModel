@@ -149,14 +149,17 @@ half its mean of the previous second); same-alliance → `traffic.csv`; KDE heat
 Field map: OpenCV replay MP4 and one offline HTML (canvas, play/speed, scrubbable timeline).
 Roles in 5 s windows (50% overlap): features (opponent-half fraction, nearest-opponent distance and
 proximity, teammate proximity, pursuit cosine, interactions initiated, own/opponent scoring-zone and
-source-zone time, zone transitions, path ratio, cyclicity, speed); v1 = config-weighted scores with
-idle by speed; v2 = LightGBM on features + v1 scores (`label_roles.py` labelling tool). Validation:
-Spearman of alliance offensive time vs alliance teleop points, and within each match red-minus-blue
-offensive share vs red-minus-blue teleop points (controls for season scale and tracking coverage).
+source-zone time, zone transitions, path ratio, cyclicity, speed, coasting fraction); idle = slow while
+detected (an undetected robot coasts in place); v1 = config-weighted scores for the active roles; v2 =
+LightGBM over offensive/defensive/support on features + v1 scores, trained on hand-labelled windows of
+frozen runs (`labels/roles_runs`), compared by per-match grouped CV (macro-F1, mean over seeds).
+Validation: Spearman of alliance offensive time vs alliance teleop points, and within each match
+red-minus-blue offensive share vs red-minus-blue teleop points (controls for season scale and tracking
+coverage).
 
 **IRL (optional, `irl.py`).** Max-entropy IRL on a 1 m grid (9 moves, 0.5 s steps) with linear
 rewards over zone features; per window, the reward weights of the ±10 s trajectory become extra role
-features. Kept only if it improves roles v2 on held-out windows.
+features. Kept only if it improves roles v2 in the grouped CV; it does (`roles.model: v2_irl`).
 
 **Eval.** IDF1 / ID switches / MOTA (motmetrics) vs sparse GT boxes labelled by team (IDs compared
 as team numbers); position error at reference points; sanity (in-field fraction, speeds, identified

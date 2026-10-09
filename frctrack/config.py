@@ -225,6 +225,7 @@ class RolesConfig:
     window_s: float = 5.0
     overlap: float = 0.5
     idle_speed_mps: float = 0.3
+    idle_max_coast: float = 0.5        # idle only when detected for most of the window
     model: str = "v2"                  # data/models/roles/<name>/model.txt (v1 rules when absent)
     weights: dict = None               # role -> feature -> weight (v1 rules)
 

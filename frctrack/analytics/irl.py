@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy.special import logsumexp
 
 from frctrack.analytics.interactions import Timeline
 from frctrack.calibration.field import Field
@@ -77,16 +76,18 @@ def maxent_irl(grid: Grid, phi: np.ndarray, trajs: list[np.ndarray], iters: int 
         policies = []
         for _t in range(T - 1):
             Q = r[:, None] + V[grid.next]
-            V = logsumexp(Q, axis=1)
-            policies.append(np.exp(Q - V[:, None]))
+            m = Q.max(axis=1)
+            e = np.exp(Q - m[:, None])
+            z = e.sum(axis=1)
+            V = m + np.log(z)                      # soft max over actions (logsumexp)
+            policies.append(e / z[:, None])
         policies.reverse()
         # Forward pass: expected state visitation.
         d = p0.copy()
         exp_counts = d.copy()
+        nxt = grid.next.ravel()
         for pol in policies:
-            nd = np.zeros(grid.n)
-            np.add.at(nd, grid.next.ravel(), (d[:, None] * pol).ravel())
-            d = nd
+            d = np.bincount(nxt, weights=(d[:, None] * pol).ravel(), minlength=grid.n)
             exp_counts += d
         grad = emp - phi.T @ exp_counts - l2 * theta
         theta += lr * grad / T

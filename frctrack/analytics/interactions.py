@@ -15,13 +15,15 @@ EVENT_COLUMNS = ["start_frame", "end_frame", "start_s", "end_s", "team_a", "team
 
 @dataclass
 class Timeline:
-    """Tracks resampled on a uniform clock: t (T,), pos (T, N, 2), speed (T, N); NaN where unknown."""
+    """Tracks resampled on a uniform clock: t (T,), pos (T, N, 2), speed (T, N); NaN where unknown.
+    coasting (T, N): the position is a prediction (robot not detected); None when not recorded."""
     t: np.ndarray
     frames: np.ndarray
     teams: list[int]
     alliances: list[str]
     pos: np.ndarray
     speed: np.ndarray
+    coasting: np.ndarray | None = None
 
 
 def resample(tracks: pd.DataFrame, hz: float) -> Timeline:
@@ -37,6 +39,7 @@ def resample(tracks: pd.DataFrame, hz: float) -> Timeline:
     alliances = [df.loc[df["team"] == tm, "alliance"].mode().iloc[0] for tm in teams]
     pos = np.full((len(t), len(teams), 2), np.nan)
     speed = np.full((len(t), len(teams)), np.nan)
+    coasting = np.zeros((len(t), len(teams)), bool)
     for k, tm in enumerate(teams):
         g = df[df["team"] == tm].drop_duplicates("match_time_s")
         mt = g["match_time_s"].to_numpy()
@@ -44,7 +47,9 @@ def resample(tracks: pd.DataFrame, hz: float) -> Timeline:
         near = np.abs(mt[j] - t) <= 1.5 / hz
         pos[near, k] = g[["x_m", "y_m"]].to_numpy()[j[near]]
         speed[near, k] = np.hypot(g["vx"].to_numpy(), g["vy"].to_numpy())[j[near]]
-    return Timeline(t, frames, teams, alliances, pos, speed)
+        if "is_coasting" in g:
+            coasting[near, k] = g["is_coasting"].to_numpy(bool)[j[near]]
+    return Timeline(t, frames, teams, alliances, pos, speed, coasting)
 
 
 def _runs(mask: np.ndarray, gap: int) -> list[tuple[int, int]]:
