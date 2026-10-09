@@ -20,10 +20,24 @@ def _setup(args) -> Config:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     cfg = load_config(args.config)
+    for item in getattr(args, "set", None) or []:
+        cfg = _override(cfg, item)
     env.setup(cfg.data)
     for tool in ("ffmpeg", "ffprobe"):
         env.require_tool(tool)
     return cfg
+
+
+def _override(cfg: Config, item: str) -> Config:
+    """`section.key=value` (value parsed as YAML), e.g. detection.conf_low=0.05."""
+    import yaml
+
+    path, _, raw = item.partition("=")
+    section, key = path.split(".", 1)
+    sub = getattr(cfg, section)
+    if not hasattr(sub, key):
+        raise SystemExit(f"--set: unknown key {path}")
+    return dataclasses.replace(cfg, **{section: dataclasses.replace(sub, **{key: yaml.safe_load(raw)})})
 
 
 def _tba(cfg: Config):
@@ -500,8 +514,6 @@ def cmd_run(args) -> None:
         ident = replace(ident, ocr_model=args.ocr or ident.ocr_model,
                         ocr_min_quality=ident.ocr_min_quality if args.ocr_min_quality is None else args.ocr_min_quality)
         cfg = replace(cfg, identity=ident)
-    if args.tta:
-        cfg = replace(cfg, detection=replace(cfg.detection, tta=True))
     runs = args.out or cfg.paths.runs
     video = args.video or kept_video(cfg.data, args.match)
     if video is None or not Path(video).exists():
@@ -718,7 +730,6 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--detector", help="detector weights name (default: config detection.weights)")
     r.add_argument("--ocr", help="OCR model name (default: config identity.ocr_model)")
     r.add_argument("--ocr-min-quality", type=float, help="override identity.ocr_min_quality")
-    r.add_argument("--tta", action="store_true", help="test-time augmentation for detection (overrides config)")
     r.add_argument("--out", type=Path, help="runs root for this run (default: config paths.runs), e.g. for experiments")
     r.set_defaults(func=cmd_run)
 
@@ -754,6 +765,7 @@ def main(argv: list[str] | None = None) -> None:
 
     for sp in sub.choices.values():
         sp.add_argument("--config", type=Path, default=Path("config.yaml"))
+        sp.add_argument("--set", action="append", metavar="SECTION.KEY=VALUE", help="override a config value")
     args = p.parse_args(argv)
     args.func(args)
 

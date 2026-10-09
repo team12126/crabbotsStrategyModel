@@ -173,6 +173,9 @@ and locked fractions).
 
 ## 5. CLI
 
+Every command takes `--config PATH` and repeated `--set section.key=value` overrides (e.g.
+`--set detection.tta=true`, `--set detection.conf_low=0.05`).
+
 ```
 python -m frctrack harvest --years 2005-2026 [--pilot] [--crawl-only]   # bot-check aware (cool-downs)
 python -m frctrack survey
@@ -185,7 +188,7 @@ python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed hel
 python -m frctrack calibrate --match K --t S [--auto] [--points JSON]
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]
 python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM...]
-python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render]
+python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render] [--out DIR]
 python -m frctrack eval --run runs/K
 python -m frctrack reassign --run runs/K                            # re-solve identities from tracklog.npz
 python -m frctrack eval-calibration                                 # leave-one-out position error per event
