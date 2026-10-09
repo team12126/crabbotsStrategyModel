@@ -203,7 +203,10 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
         f = g * width_px
         K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
         flag = cv2.SOLVEPNP_ITERATIVE if len(init_X) >= 6 else cv2.SOLVEPNP_SQPNP
-        ok, rvec, tvec = cv2.solvePnP(init_X, init_x, K, None, flags=flag)
+        try:
+            ok, rvec, tvec = cv2.solvePnP(init_X, init_x, K, None, flags=flag)
+        except cv2.error:              # degenerate configuration (e.g. one small tag)
+            continue
         if not ok:
             continue
         p0 = np.concatenate([[np.log(f)], rvec.ravel(), tvec.ravel(), [0.0] if fit_k1 else []])

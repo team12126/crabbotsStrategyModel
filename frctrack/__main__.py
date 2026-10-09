@@ -343,8 +343,12 @@ def cmd_calibrate(args) -> None:
         print("auto tags:", [(o.tag_id, o.n_frames, round(o.spread_px, 2)) for o in obs])
         auto = as_points(obs)
     if args.points or auto:
-        ref = manual.from_file(cfg.data, event_key, name, frame.image, field, args.points, auto,
-                               max_rms_px=cfg.calibration.max_reproj_px)
+        try:
+            ref = manual.from_file(cfg.data, event_key, name, frame.image, field, args.points, auto,
+                                   max_rms_px=cfg.calibration.max_reproj_px)
+        except ValueError as e:
+            raise SystemExit(f"calibration failed: {e}. Mark tag centres / landmarks in a --points file, "
+                             "or run without --auto/--points for the interactive tool.")
     else:
         ref = manual.interactive(cfg.data, event_key, name, frame.image, field)
         if ref is None:
