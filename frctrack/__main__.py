@@ -322,6 +322,23 @@ def cmd_mine_temporal(args) -> None:
         print(f"{m}: {n} frames")
 
 
+def cmd_mine_tracks(args) -> None:
+    from frctrack.calibration.reference import load_references
+    from frctrack.detection.dataset import heldout_matches
+    from frctrack.detection.temporal import mine_confirmed
+    from frctrack.harvest.download import kept_video
+
+    cfg = _setup(args)
+    held = heldout_matches(cfg.data)
+    for run in map(Path, args.runs):
+        if run.name in held:
+            print(f"skip held-out {run.name}")
+            continue
+        regions = {r.name: r.region for r in load_references(cfg.data, run.name.split("_")[0])}
+        n = mine_confirmed(run, Path(kept_video(cfg.data, run.name)), regions, args.round, cfg.data, args.per_match)
+        print(f"{run.name}: {n} frames")
+
+
 def cmd_clean_labels(args) -> None:
     from frctrack.detection.autolabel import clean_round
 
@@ -756,6 +773,11 @@ def main(argv: list[str] | None = None) -> None:
 
     ec = sub.add_parser("eval-calibration", help="leave-one-out field-position error of the calibrations")
     ec.set_defaults(func=cmd_eval_calibration)
+    mt = sub.add_parser("mine-tracks", help="label rounds from run frames where all six robots were tracked")
+    mt.add_argument("--runs", nargs="+", required=True)
+    mt.add_argument("--round", required=True)
+    mt.add_argument("--per-match", type=int, default=40)
+    mt.set_defaults(func=cmd_mine_tracks)
     ra = sub.add_parser("reassign", help="re-solve final identities of a run from its tracklog.npz")
     ra.add_argument("--run", required=True)
     ra.set_defaults(func=cmd_reassign)

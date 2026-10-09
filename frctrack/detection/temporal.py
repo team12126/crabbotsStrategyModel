@@ -126,3 +126,70 @@ def mine_video(video: Path, detector, usable, out_round: str, data: Path, match_
         cv2.imwrite(str(img), im, [cv2.IMWRITE_JPEG_QUALITY, 92])
         n += 1
     return n
+
+
+def mine_confirmed(run_dir: Path, video: Path, regions: dict[str, np.ndarray], out_round: str, data: Path,
+                   per_match: int = 40, min_gap_s: float = 1.0, fill: int = 114, min_conf: float = 0.3,
+                   max_overlap: float = 0.3) -> int:
+    """Training frames from a finished run: frames where all six robots are matched to detections
+    (so the label set is complete). Each matched detection - including low-confidence ones the
+    tracker confirmed by physics and identity - becomes a robot box of its track's alliance, with its
+    bumper box when present. Pixels outside the calibrated main view (insets, crowd) are filled grey,
+    so robots there are neither labelled nor negatives. Frames are skipped when a box is below
+    `min_conf` or two robot boxes overlap (IoU > `max_overlap`: likely a duplicate on one robot, which
+    means another robot went unlabelled). `regions`: reference name -> view polygon."""
+    import json
+
+    import pandas as pd
+
+    from frctrack.calibration.homography import apply
+
+    t = pd.read_parquet(run_dir / "tracks.parquet")
+    regs = json.loads((run_dir / "homography.json").read_text())["registrations"]
+    if not regs:
+        return 0
+    reg_frames = np.array([r["frame"] for r in regs])
+    m = t[t["box_x1"].notna()]
+    ok = []
+    for f, g in m.groupby("frame"):
+        if len(g) != 6 or g["box_conf"].min() < min_conf:
+            continue
+        B = g[["box_x1", "box_y1", "box_x2", "box_y2"]].to_numpy()
+        if all(_iou(B[i], B[j]) <= max_overlap for i in range(6) for j in range(i + 1, 6)):
+            ok.append(f)
+    complete = np.array(ok, int)
+    fps = json.loads((run_dir / "run_meta.json").read_text())["fps"]
+    picked, last = [], -1e9
+    for f in complete:                               # spread in time
+        if f - last >= min_gap_s * fps:
+            picked.append(int(f))
+            last = f
+    if len(picked) > per_match:
+        picked = [picked[i] for i in np.linspace(0, len(picked) - 1, per_match).round().astype(int)]
+    cap = cv2.VideoCapture(str(video))
+    n = 0
+    for f in picked:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+        ok, im = cap.read()
+        if not ok:
+            continue
+        reg = regs[int(np.abs(reg_frames - f).argmin())]
+        poly = apply(np.linalg.inv(np.array(reg["M"])), regions[reg["ref"]]).astype(np.int32)
+        mask = np.zeros(im.shape[:2], np.uint8)
+        cv2.fillPoly(mask, [poly], 255)
+        im[mask == 0] = fill
+        h, w = im.shape[:2]
+        rows = t[(t["frame"] == f) & t["box_x1"].notna()]
+        yolo = []
+        for r in rows.itertuples():
+            boxes = [(0 if r.alliance == "red" else 1, (r.box_x1, r.box_y1, r.box_x2, r.box_y2))]
+            if "bumper_x1" in rows.columns and np.isfinite(r.bumper_x1):
+                boxes.append((BUMPER_CLS, (r.bumper_x1, r.bumper_y1, r.bumper_x2, r.bumper_y2)))
+            yolo += [(c, (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h, (b[2] - b[0]) / w, (b[3] - b[1]) / h)
+                     for c, b in boxes]
+        write_labels(label_dir(data, out_round) / run_dir.name / f"{f:06d}.txt", yolo)
+        img = image_dir(data, out_round) / run_dir.name / f"{f:06d}.jpg"
+        img.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(img), im, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        n += 1
+    return n
