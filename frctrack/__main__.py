@@ -965,6 +965,19 @@ def cmd_event(args) -> None:
           " view with 'frctrack serve'")
 
 
+def cmd_export_trajectories(args) -> None:
+    """All tracked robot trajectories as one table (parquet), e.g. driver demonstrations for brAIn."""
+    from frctrack.analytics.scouting import trajectories
+
+    cfg = _setup(args)
+    fields = {y: _field(args, y) for y, sc in _seasons(args).items() if sc.field}
+    df = trajectories(sorted(p for p in cfg.paths.runs.iterdir() if (p / "tracks.parquet").exists()), fields, cfg.analytics.hz)
+    out = Path(args.out) if args.out else cfg.data / "trajectories.parquet"
+    df.to_parquet(out, index=False)
+    print(f"{len(df)} samples, {df['match_key'].nunique() if len(df) else 0} matches, "
+          f"{df['team'].nunique() if len(df) else 0} teams -> {out}")
+
+
 def cmd_eval(args) -> None:
     cfg = _setup(args)
     print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
@@ -1126,6 +1139,9 @@ def main(argv: list[str] | None = None) -> None:
     evp.add_argument("--quals-only", action="store_true")
     evp.add_argument("--skip-download", action="store_true")
     evp.set_defaults(func=cmd_event)
+    et = sub.add_parser("export-trajectories", help="all tracked robot trajectories as one parquet table")
+    et.add_argument("--out")
+    et.set_defaults(func=cmd_export_trajectories)
     pf = sub.add_parser("profiles", help="team scouting profiles over all runs (data/profiles.json)")
     pf.add_argument("--out")
     pf.set_defaults(func=cmd_profiles)

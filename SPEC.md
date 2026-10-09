@@ -237,6 +237,7 @@ python -m frctrack serve [--port 8765]                               # visualize
 python -m frctrack viewer [--out viewer.html] [--runs runs/K ...]     # standalone visualizer file
 python -m frctrack scores --runs runs/* [--cpu]                      # live scores of finished runs
 python -m frctrack profiles                                          # team scouting profiles
+python -m frctrack export-trajectories [--out FILE]                  # all robot paths (parquet), e.g. for brAIn
 python -m frctrack recordings --runs runs/*                          # rewrite recording.json from outputs
 python -m frctrack label-roles | train-roles | validate-roles
 ```

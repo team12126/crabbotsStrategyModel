@@ -183,3 +183,36 @@ def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0)
         pr["points_est"] = round(pr["points_est"], 1)
         out.append(pr)
     return {"format": "frctrack-profiles", "version": 1, "teams": sorted(out, key=lambda r: r["team"])}
+
+
+def trajectories(runs: list[Path], fields: dict[int, Field], hz: float = 10.0) -> pd.DataFrame:
+    """Every identified robot of every field-space run at `hz`: match_key, season, team, alliance, t (match s),
+    x, y, vx, vy (m, m/s; WPILib field coordinates, blue alliance wall at x = 0), seen (detected, not
+    predicted), role (the role window containing t) - e.g. demonstrations for a learned driver."""
+    parts = []
+    for run in runs:
+        meta = json.loads((run / "run_meta.json").read_text())
+        year = int(run.name[:4])
+        if meta.get("space") != "field" or year not in fields:
+            continue
+        tracks = pd.read_parquet(run / "tracks.parquet")
+        if tracks.dropna(subset=["team", "x_m"]).empty:
+            continue
+        tl = resample(tracks, hz)
+        roles_f = run / "analytics" / "roles.csv"
+        roles = pd.read_csv(roles_f) if roles_f.exists() else None
+        for k, (team, alliance) in enumerate(zip(tl.teams, tl.alliances)):
+            p = tl.pos[:, k]
+            ok = np.isfinite(p).all(axis=1)
+            if not ok.any():
+                continue
+            v = np.gradient(p, tl.t, axis=0)
+            df = pd.DataFrame({"match_key": run.name, "season": year, "team": int(team), "alliance": alliance,
+                               "t": tl.t, "x": p[:, 0], "y": p[:, 1], "vx": v[:, 0], "vy": v[:, 1],
+                               "seen": ~tl.coasting[:, k] if tl.coasting is not None else True})[ok]
+            if roles is not None:
+                r = roles[roles["team"] == team].sort_values("t0")
+                idx = np.searchsorted(r["t0"].to_numpy(), df["t"].to_numpy(), side="right") - 1
+                df["role"] = np.where(idx >= 0, r["role"].to_numpy()[np.clip(idx, 0, None)] if len(r) else None, None)
+            parts.append(df)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
