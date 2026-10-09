@@ -758,15 +758,19 @@ def cmd_import_videos(args) -> None:
 
     cfg = _setup(args)
     m = Manifest(cfg.manifest_path)
-    rows = m.query("SELECT * FROM matches WHERE selected=1")
+    rows = m.query("SELECT * FROM matches WHERE video_id IS NOT NULL")      # any crawled match, not only the selection
     by_key = {r["match_key"]: r for r in rows}
     by_vid: dict[str, list] = {}
     for r in rows:
         if r["video_id"]:
             by_vid.setdefault(r["video_id"], []).append(r)
     done = skipped = 0
+    import time
+
     for f in sorted(Path(args.dir).rglob("*")):
         if f.suffix.lower() not in (".mp4", ".mkv", ".webm", ".mov") or not f.is_file():
+            continue
+        if time.time() - f.stat().st_mtime < args.settled_s:       # still being written by a downloader
             continue
         hits = [by_key[k] for k in re.findall(r"\d{4}[a-z0-9]+_(?:qm|ef|qf|sf|f)\d+(?:m\d+)?", f.name.lower()) if k in by_key]
         if not hits:
@@ -780,6 +784,8 @@ def cmd_import_videos(args) -> None:
             if r["download_status"] in ("frames_done", "kept") and not args.force:
                 continue
             try:
+                if not r["selected"]:
+                    m.update_match(r["match_key"], selected=1)
                 status, n, _ = ingest_video(cfg, m, r, f, clipped=False, keep_source=True)
                 print(f"{r['match_key']}: {status}, {n} frames")
                 done += 1
@@ -853,7 +859,8 @@ def cmd_train_keypoints(args) -> None:
     out = cfg.data / "models" / "keypoints"
     res = model.train(data=str(cfg.data / "datasets" / args.dataset / "data.yaml"), imgsz=args.imgsz, batch=args.batch,
                       epochs=args.epochs, workers=cfg.detection.workers, amp=True, project=str(out / "runs"), name=args.name,
-                      exist_ok=True, seed=0, fliplr=0.0, mosaic=0.0, hsv_h=0.0, degrees=0.0, plots=False, verbose=False)
+                      exist_ok=True, seed=0, fliplr=0.0, mosaic=0.0, hsv_h=0.0, degrees=0.0, scale=0.25,
+                      translate=0.05, plots=False, verbose=False)
     import shutil
 
     dst = out / args.name
@@ -1154,16 +1161,17 @@ def main(argv: list[str] | None = None) -> None:
     iv = sub.add_parser("import-videos", help="ingest match videos downloaded elsewhere (named by match key or video id)")
     iv.add_argument("--dir", required=True)
     iv.add_argument("--force", action="store_true", help="re-extract matches that already have frames")
+    iv.add_argument("--settled-s", type=float, default=120.0, help="skip files modified more recently than this")
     iv.set_defaults(func=cmd_import_videos)
-    kd = sub.add_parser("keypoint-dataset", help="field keypoint pose dataset from calibrated events")
+    kd = sub.add_parser("keypoint-dataset", help="field keypoint dataset (one class per point) from calibrated events")
     kd.add_argument("--name", default="keypoints")
     kd.add_argument("--every-s", type=float, default=2.0)
     kd.add_argument("--val-events", nargs="*", default=[])
     kd.set_defaults(func=cmd_keypoint_dataset)
-    tk = sub.add_parser("train-keypoints", help="train the field keypoint (pose) model")
+    tk = sub.add_parser("train-keypoints", help="train the field keypoint model (one detection class per point)")
     tk.add_argument("--dataset", default="keypoints")
     tk.add_argument("--name", default="v1")
-    tk.add_argument("--base", default="yolo11s-pose.pt")
+    tk.add_argument("--base", default="yolo11s.pt")
     tk.add_argument("--imgsz", type=int, default=1280)
     tk.add_argument("--batch", type=int, default=8)
     tk.add_argument("--epochs", type=int, default=80)

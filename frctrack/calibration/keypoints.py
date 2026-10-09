@@ -1,8 +1,9 @@
 """Field keypoints for automatic calibration.
 
-A YOLO pose model predicts named field points (AprilTag centres and the field config's landmarks, of both
-supported seasons) in a broadcast frame; a camera is then fitted to the predicted points as to hand-marked
-ones. Training labels come for free from events that are already calibrated: every frame of their videos
+A YOLO detector finds named field points (AprilTag centres and the field config's landmarks, of both
+supported seasons): every point is its own class, labelled as a small box centred on it (a pose head with
+82 keypoints spread over the frame did not learn to localise them). A camera is then fitted to the
+predicted points as to hand-marked ones. Training labels come for free from events that are already calibrated: every frame of their videos
 that registers to the event's reference gets all keypoints projected (tags only when they face the camera),
 inside the reference's view region.
 """
@@ -59,10 +60,12 @@ def frame_keypoints(calib: FrameCalibration, field: Field, size: tuple[int, int]
     return out
 
 
+BOX = 0.02          # keypoint box side, fraction of the image width
+
+
 def build_dataset(data: Path, out: Path, events: dict[str, tuple[Path, Field, list]], names: list[str],
                   val_events: set[str], every_s: float = 2.0, cal_cfg=None) -> Path:
-    """YOLO pose dataset: one instance per frame (box = extent of the visible keypoints)."""
-    K = len(names)
+    """YOLO detection dataset: one class per keypoint name, a BOX-sized box centred on each visible point."""
     index = {n: i for i, n in enumerate(names)}
     n_img = {"train": 0, "val": 0}
     for ev, (video, field, masks) in events.items():
@@ -79,41 +82,34 @@ def build_dataset(data: Path, out: Path, events: dict[str, tuple[Path, Field, li
             kp = frame_keypoints(c, field, (w, h))
             if len(kp) < 6:
                 continue
-            arr = np.zeros((K, 3))
-            for n, (u, v) in kp.items():
-                arr[index[f"{field.year}:{n}"]] = (u / w, v / h, 2)
-            vis = arr[arr[:, 2] > 0, :2]
-            lo, hi = vis.min(axis=0), vis.max(axis=0)
-            pad = 0.05 * (hi - lo) + 0.01
-            lo, hi = np.clip(lo - pad, 0, 1), np.clip(hi + pad, 0, 1)
+            bw, bh = BOX, BOX * w / h
             stem = f"{ev}_{int(f.t_s * 10):06d}"
             img = out / "images" / split / f"{stem}.jpg"
             img.parent.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(img), f.image, [cv2.IMWRITE_JPEG_QUALITY, 92])
             lab = out / "labels" / split / f"{stem}.txt"
             lab.parent.mkdir(parents=True, exist_ok=True)
-            lab.write_text(f"0 {(lo[0] + hi[0]) / 2:.6f} {(lo[1] + hi[1]) / 2:.6f} {hi[0] - lo[0]:.6f} {hi[1] - lo[1]:.6f} "
-                           + " ".join(f"{a:.6f} {b:.6f} {int(v)}" for a, b, v in arr) + "\n")
+            lab.write_text("".join(f"{index[f'{field.year}:{n}']} {u / w:.6f} {v / h:.6f} {bw:.6f} {bh:.6f}\n"
+                                   for n, (u, v) in kp.items()))
             n_img[split] += 1
         log.info("%s: %s", ev, n_img)
     yml = out / "data.yaml"
-    yml.write_text(yaml.safe_dump({"path": str(out), "train": "images/train", "val": "images/val", "names": {0: "field"},
-                                   "kpt_shape": [K, 3], "keypoint_names": names}))
+    yml.write_text(yaml.safe_dump({"path": str(out), "train": "images/train", "val": "images/val",
+                                   "names": dict(enumerate(names))}))
     return yml
 
 
 def predict(model, images: list[np.ndarray], names: list[str], year: int, min_conf: float = 0.5) -> dict[str, np.ndarray]:
-    """Median pixel of each of `year`'s keypoints over images (confident predictions only)."""
+    """Median pixel of each of `year`'s keypoints over images (the most confident box per keypoint class)."""
     acc: dict[str, list] = {}
-    for r in model.predict(images, verbose=False, conf=0.25):
-        if r.keypoints is None or not len(r.keypoints):
-            continue
-        k = int(r.boxes.conf.argmax())
-        xy = r.keypoints.xy[k].cpu().numpy()
-        cf = r.keypoints.conf[k].cpu().numpy() if r.keypoints.conf is not None else np.ones(len(xy))
-        for n, p, c in zip(names, xy, cf):
-            y, _, name = n.partition(":")
-            if int(y) == year and c >= min_conf:
+    for r in model.predict(images, verbose=False, conf=min_conf, imgsz=1280):
+        best: dict[int, tuple[float, np.ndarray]] = {}
+        for c, s, b in zip(r.boxes.cls.cpu().numpy().astype(int), r.boxes.conf.cpu().numpy(), r.boxes.xyxy.cpu().numpy()):
+            if c not in best or s > best[c][0]:
+                best[c] = (float(s), (b[:2] + b[2:]) / 2)
+        for c, (_, p) in best.items():
+            y, _, name = names[c].partition(":")
+            if int(y) == year:
                 acc.setdefault(name, []).append(p)
     return {n: np.median(np.array(v), axis=0) for n, v in acc.items() if len(v) >= max(1, len(images) // 3)}
 

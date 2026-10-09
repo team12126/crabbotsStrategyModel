@@ -96,8 +96,8 @@ homographies; other cameras fail to register → robots coast), every 30 frames 
 and on cuts, EMA-smoothed. Pixel→floor = undistort → exact floor homography; the measurement
 covariance is J Σ Jᵀ (far robots are noisier). Only points inside the reference's view region count.
 
-Automatic calibration (`calibration/keypoints.py`): a YOLO pose model predicts named field points (tag
-centres, config landmarks; one model for both seasons) on frames around a chosen time; their medians are
+Automatic calibration (`calibration/keypoints.py`): a YOLO detector finds named field points (tag
+centres, config landmarks; one class per point, both seasons; a pose head failed to localise 82 points) on frames around a chosen time; their medians are
 fitted like hand-marked points. Training labels are projected from already-calibrated events' registered
 frames (tags only when facing the camera); held-out events are never used for training.
 
