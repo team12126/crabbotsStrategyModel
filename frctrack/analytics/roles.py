@@ -61,8 +61,11 @@ def window_features(tl: Timeline, field: Field, interactions: pd.DataFrame, cfg:
                 target = np.stack([tl.pos[s + i, opps[jmin[i]]] for i in range(len(p))])
                 dir_opp = target - p
             d_opp[~np.isfinite(d_opp)] = np.nan
-            d_mate = np.nanmin(np.stack([np.linalg.norm(tl.pos[s:e, j] - p, axis=1) for j in mates], axis=1), axis=1) \
-                if mates else np.full(len(p), np.nan)
+            d_mate = np.full(len(p), np.nan)
+            if mates:
+                dm = np.stack([np.linalg.norm(tl.pos[s:e, j] - p, axis=1) for j in mates], axis=1)
+                d_mate = np.where(np.isfinite(dm), dm, np.inf).min(axis=1)
+                d_mate[~np.isfinite(d_mate)] = np.nan
             v = vel[s:e, k]
             speed = np.linalg.norm(v, axis=1)
             moving = np.isfinite(speed) & (speed > cfg.idle_speed_mps) & np.isfinite(dir_opp).all(axis=1)

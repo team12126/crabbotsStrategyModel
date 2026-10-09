@@ -60,7 +60,7 @@ labels/gt_tracks/<match>.csv     frame, team, x1, y1, x2, y2 (sparse identity gr
 labels/ref_points/<match>.csv    frame, team, x_m, y_m
 labels/roles.csv                 match_key, team, t0, t1, role
 datasets/<name>/                 materialised YOLO datasets (hard links)
-crops/<year>/<match>/<track>/<frame>.jpg
+crops/<year>/<match>/<run stamp>/<track>/<frame>.jpg   (per run; labels reference these paths)
 splits/heldout.yaml              frozen held-out matches (never trained on)
 models/{detector,ocr,roles}/<name>/   weights + metrics.json
 ```
@@ -98,11 +98,14 @@ covariance is J Σ Jᵀ (far robots are noisier). Only points inside the referen
 **Detection.** YOLO11s @1280, classes robot_red / robot_blue / bumper; hue augmentation off.
 Bumpers attach to the containing robot box; bumper colour must agree with the class (else the
 alliance is ambiguous and the detection is not associated). Ground point = bumper bottom-centre
-(robot box bottom-centre without a bumper). Labels are bootstrapped without a human: round r0 =
-Grounding DINO on overlapping 2× tiles ("red bumper. blue bumper. robot."), overlay masks, static
-suppression (boxes recurring at a pixel location in >25% of a match's frames), clear bumper colour
-required; later rounds self-train (detector boxes added where they overlap no existing label) with a
-per-frame uncertainty for review. CVAT can correct any round (YOLO format).
+(robot box bottom-centre without a bumper). Detections are rejected when static at one pixel
+location for 10 s, inside a field structure, or taller than a robot envelope (1.4 m x 1.2 m)
+projected through the camera (hub nets). Labels: round r0 is bootstrapped without a human
+(Grounding DINO on overlapping 2x tiles, overlay masks, static suppression, clear bumper colour);
+later rounds self-train (detector boxes added where they overlap no label, static boxes cleaned),
+and hand rounds mark robots by their bumper's ground contact point: the event camera turns the
+point into a robot-cylinder box (`hand`, oversampled in training). CVAT can correct any round.
+Evaluation is on `gold`: hand-labelled frames of the held-out matches only.
 
 **Tracking** (`tracking/tracker.py`). Exactly 3 red + 3 blue slots, born on the first confident
 unclaimed detection, never deleted. CV Kalman on (x, y, vx, vy) in metres (speed clamped, velocity
@@ -114,9 +117,14 @@ confident detection for 0.3 s re-acquires a released/duplicate track. Innovation
 Offline RTS smoothing of positions.
 
 **Identity.**
-* OCR: CRNN (conv + BiGRU, CTC), pretrained on synthetic bumper numbers, fine-tuned on inherited
-  crops. Only constrained scoring: the 3 alliance candidates' CTC log-likelihoods → probabilities;
-  quality = best candidate's per-character likelihood (low = unreadable, ignored).
+* OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest
+  run of colour-covered rows). Pretrained on synthetic bumper numbers, then fine-tuned on
+  hand-verified real crops: per tracklet, three band crops are shown and the tracklet's team is
+  confirmed by eye; every crop of the tracklet inherits it (`labels/ocr/manual/`). Batches mix
+  real and synthetic crops. Only constrained scoring: the 3 alliance candidates' CTC
+  log-likelihoods → probabilities; quality = best candidate's per-character likelihood, calibrated
+  on validation matches (reads below `ocr_min_quality` are ignored). Automatic label bootstraps
+  (EasyOCR votes + CRNN evidence per tracklet) exist for unattended runs (`labels/ocr/matches/`).
 * Online locker (`locker.py`, produces `identity_events.jsonl`): evidence = clipped log-probs,
   global Hungarian per alliance with locked pairs fixed, lock on posterior + margin + agreeing reads,
   lock by elimination (with cool-down), CUSUM change detection for unlocks; on an alarm the

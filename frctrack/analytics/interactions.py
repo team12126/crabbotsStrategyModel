@@ -25,9 +25,10 @@ class Timeline:
 
 
 def resample(tracks: pd.DataFrame, hz: float) -> Timeline:
-    """One series per identified team, sampled at `hz` on match time (nearest processed frame)."""
+    """One series per identified team, sampled at `hz` on match time (nearest processed frame). The grid
+    starts at match time 0 so that windows line up across runs of the same match."""
     df = tracks.dropna(subset=["team", "x_m"]).sort_values("match_time_s")
-    t = np.arange(max(0.0, df["match_time_s"].min()), df["match_time_s"].max() + 1e-9, 1.0 / hz)
+    t = np.round(np.arange(0.0, df["match_time_s"].max() + 1e-9, 1.0 / hz), 6)
     all_t = np.sort(tracks["match_time_s"].unique())
     frame_of = tracks.drop_duplicates("match_time_s").set_index("match_time_s")["frame"]
     idx = np.clip(np.searchsorted(all_t, t), 0, len(all_t) - 1)

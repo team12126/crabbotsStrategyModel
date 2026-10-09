@@ -18,6 +18,8 @@ class VideoWriter:
     def __init__(self, path: Path, size: tuple[int, int], fps: float, crf: int = 23):
         path.parent.mkdir(parents=True, exist_ok=True)
         w, h = size
+        self._size = (w - w % 2, h - h % 2)           # yuv420p needs even dimensions
+        w, h = self._size
         self._p = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
              "-r", f"{fps:.4f}", "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
@@ -25,7 +27,8 @@ class VideoWriter:
             stdin=subprocess.PIPE)
 
     def write(self, image: np.ndarray) -> None:
-        self._p.stdin.write(np.ascontiguousarray(image).tobytes())
+        w, h = self._size
+        self._p.stdin.write(np.ascontiguousarray(image[:h, :w]).tobytes())
 
     def close(self) -> None:
         self._p.stdin.close()

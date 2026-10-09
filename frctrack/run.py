@@ -104,11 +104,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     sc = cfg.tracking.field if space == "field" else cfg.tracking.pixel
     R_px = np.eye(2) * cfg.tracking.pixel.meas_sigma ** 2
     margin = cfg.calibration.field_margin_m
-    crops_dir = cfg.data / "crops" / match_key[:4] / match_key
-    if save_crops:
-        import shutil
-
-        shutil.rmtree(crops_dir, ignore_errors=True)     # crops of an earlier run of this match
+    # One folder per run: OCR labels reference crops by path, so earlier runs' crops are never touched.
+    crops_dir = cfg.data / "crops" / match_key[:4] / match_key / time.strftime("%Y%m%d-%H%M%S")
     rows, crop_rows, calib_rows = [], [], []
     tl_born, tl_matched, tl_pos, tl_reacq, tl_jump, tl_reads = [], [], [], [], [], []
     meas_z, meas_R, times = [], [], []
