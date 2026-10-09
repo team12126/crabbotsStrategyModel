@@ -515,6 +515,7 @@ def cmd_run(args) -> None:
         from frctrack.analytics.report import analyze
 
         meta["analytics"] = analyze(cfg, field, cfg.paths.runs / args.match, render_mp4=not args.no_render)
+    (cfg.paths.runs / args.match / "run_meta.json").write_text(json.dumps(meta, indent=2))
     print(json.dumps(meta, indent=2))
 
 
