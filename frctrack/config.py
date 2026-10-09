@@ -17,7 +17,7 @@ class ConfigError(ValueError):
 class PathsConfig:
     data: Path
     runs: Path
-    brain: Path | None = None          # brAIn checkout: its 3D replay viewer shows tracked matches
+    brain: Path | None = None          # brAIn checkout: 2025 field CAD data for the visualizer
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,7 @@
 paths:
   data: Y:/crabbotsAI/frctrack_data
   runs: runs
-  brain: Y:/crabbotsAI/brAIn-main/brAIn-main   # brAIn checkout (3D replay viewer); omit to skip
+  brain: Y:/crabbotsAI/brAIn-main/brAIn-main   # brAIn checkout: the visualizer uses its 2025 field CAD data; omit for config boxes
 
 tba:
   base_url: https://www.thebluealliance.com/api/v3
