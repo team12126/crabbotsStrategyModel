@@ -23,8 +23,8 @@ Perception (detection, OCR, tracking) is supervised. RL appears only in optional
 
 ```
 SPEC.md  pyproject.toml  config.yaml  .gitignore
-config/seasons.yaml            per-season conventions (survey + verified 2025/2026)
-config/fields/<year>.yaml      field geometry, zones, AprilTag poses (2025, 2026)
+config/seasons.yaml            per-season conventions (survey + verified 2024-2026)
+config/fields/<year>.yaml      field geometry, zones, AprilTag poses (2024, 2025, 2026; 2024 from WPILib, zones approximate)
 scripts/check_gpu.py
 frctrack/
   __main__.py config.py env.py run.py

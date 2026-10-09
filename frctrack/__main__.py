@@ -753,10 +753,13 @@ def cmd_download_list(args) -> None:
 def cmd_import_videos(args) -> None:
     """Ingest match videos downloaded elsewhere. A file is matched by a match key or a YouTube video id
     anywhere in its name (e.g. '2024casj_qm12.mp4', 'Qualification 12 [dQw4w9WgXcQ].mp4'). Frames are
-    extracted exactly as by the harvester; files of keep_video matches are copied into data/videos."""
+    extracted exactly as by the harvester. Each single-match file is also hard-linked to
+    data/videos/<year>/<event>/<match_key>.<ext> (no extra disk space) so that `run` finds it."""
+    import os
     import re
+    import shutil
 
-    from frctrack.harvest.download import ingest_video
+    from frctrack.harvest.download import ingest_video, videos_dir
     from frctrack.harvest.manifest import Manifest
 
     cfg = _setup(args)
@@ -770,9 +773,25 @@ def cmd_import_videos(args) -> None:
     done = skipped = 0
     import time
 
-    for f in sorted(Path(args.dir).rglob("*")):
+    def link(r, f: Path) -> bool:
+        if (r["video_offset_s"] or 0) > 0:             # a livestream: frames only, not a match video
+            return False
+        dst = videos_dir(cfg.data, r["year"], r["event_key"]) / f"{r['match_key']}{f.suffix.lower()}"
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(f, dst)
+            except OSError:
+                shutil.copy2(f, dst)
+        m.update_match(r["match_key"], keep_video=1, download_status="kept")
+        return True
+
+    root = Path(args.dir)
+    for f in sorted(root.rglob("*")):
         if f.suffix.lower() not in (".mp4", ".mkv", ".webm", ".mov") or not f.is_file():
             continue
+        if root.resolve() == (cfg.data / "videos").resolve() and re.fullmatch(r"\d{4}", f.relative_to(root).parts[0]):
+            continue                                     # data/videos/<year>/...: already organised
         if time.time() - f.stat().st_mtime < args.settled_s:       # still being written by a downloader
             continue
         hits = [by_key[k] for k in re.findall(r"\d{4}[a-z0-9]+_(?:qm|ef|qf|sf|f)\d+(?:m\d+)?", f.name.lower()) if k in by_key]
@@ -785,11 +804,15 @@ def cmd_import_videos(args) -> None:
             continue
         for r in hits:
             if r["download_status"] in ("frames_done", "kept") and not args.force:
+                if r["download_status"] == "frames_done" and link(r, f):
+                    print(f"{r['match_key']}: linked")
                 continue
             try:
                 if not r["selected"]:
                     m.update_match(r["match_key"], selected=1)
                 status, n, _ = ingest_video(cfg, m, r, f, clipped=False, keep_source=True)
+                if status != "kept" and link(r, f):
+                    status = "kept"
                 print(f"{r['match_key']}: {status}, {n} frames")
                 done += 1
             except Exception as e:  # noqa: BLE001 - report and continue with the next file

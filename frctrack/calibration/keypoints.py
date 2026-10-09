@@ -100,7 +100,10 @@ def build_dataset(data: Path, out: Path, events: dict[str, tuple[Path, Field, li
 
 
 def predict(model, images: list[np.ndarray], names: list[str], year: int, min_conf: float = 0.5) -> dict[str, np.ndarray]:
-    """Median pixel of each of `year`'s keypoints over images (the most confident box per keypoint class)."""
+    """Median pixel of each of `year`'s keypoints over images (the most confident box per keypoint class).
+    Class names come from the model itself when it has them (seasons may have been added since training)."""
+    if getattr(model, "names", None):
+        names = [model.names[i] for i in range(len(model.names))]
     acc: dict[str, list] = {}
     for r in model.predict(images, verbose=False, conf=min_conf, imgsz=1280):
         best: dict[int, tuple[float, np.ndarray]] = {}

@@ -1,6 +1,6 @@
 # Per-season conventions. 2025/2026 verified from pilot footage (durations from the overlay clock);
 # 2005-2024 from the season survey contact sheets (data/survey/<year>/contact_sheet.jpg).
-# 2021 had no in-person events. Only 2025/2026 have field geometry, so only they are tracked.
+# 2021 had no in-person events. 2024-2026 have field geometry, so only they are tracked.
 2005:
   has_alliance_bumpers: false
   has_bumper_numbers: false
@@ -113,8 +113,13 @@
   has_alliance_bumpers: true
   has_bumper_numbers: true
   typical_resolution: 720
-  camera_style: wide_elevated
-  use: [detect_pretrain, detect, ocr]
+  camera_style: broadcast_composite     # often a fisheye main view with two insets; overlay top or bottom
+  use: [detect_pretrain, detect, track, ocr]
+  auto_s: 15
+  teleop_s: 135
+  overlay_timer_rois: [[0.25, 0.0, 0.5, 0.3], [0.25, 0.7, 0.5, 0.3]]   # m:ss clock search bands (top or bottom banner)
+  overlay_masks: [[0.0, 0.0, 1.0, 0.12], [0.28, 0.86, 0.48, 0.14]]   # thin top banner (far-side robots sit high in fisheye views), bottom score bar
+  field: fields/2024.yaml
 2025:
   has_alliance_bumpers: true
   has_bumper_numbers: true
