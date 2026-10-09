@@ -691,7 +691,8 @@ def cmd_recordings(args) -> None:
         opt = lambda n: pd.read_csv(a / n) if (a / n).exists() else None  # noqa: E731
         roles_df = opt("roles.csv")
         rec = recording.build(pd.read_parquet(run / "tracks.parquet"), meta, field.length, field.width, cfg.analytics.hz,
-                              _match_json(cfg, run.name), opt("scores.csv"), opt("interactions.csv"),
+                              _match_json(cfg, run.name), pd.read_csv(run / "scores.csv") if (run / "scores.csv").exists() else None,
+                              opt("interactions.csv"),
                               roles_df[["team", "t0", "t1", "role"]] if roles_df is not None else None)
         a.mkdir(exist_ok=True)
         print(recording.write(rec, a / "recording.json"))
@@ -762,6 +763,27 @@ def cmd_import_videos(args) -> None:
             except Exception as e:  # noqa: BLE001 - report and continue with the next file
                 print(f"! {r['match_key']} ({f.name}): {e}")
     print(f"imported {done}, unmatched files {skipped}")
+
+
+def cmd_scores(args) -> None:
+    """Live scores (scores.csv) for finished runs from their videos' broadcast overlay."""
+    from frctrack.harvest.download import kept_video
+    from frctrack.ingest.match_clock import MatchClock, TimerReader
+    from frctrack.run import live_scores
+
+    cfg = _setup(args)
+    timer = TimerReader(cfg.data / ".cache" / "easyocr", gpu=not args.cpu)
+    for run in map(Path, args.runs):
+        if not (run / "run_meta.json").exists() or ((run / "scores.csv").exists() and not args.force):
+            continue
+        c = json.loads((run / "run_meta.json").read_text())["clock"]
+        video = kept_video(cfg.data, run.name)
+        if video is None:
+            continue
+        timer.reset()
+        n = live_scores(cfg, _seasons(args)[int(run.name[:4])], Path(video),
+                        MatchClock(c["auto_start_s"], c["teleop_start_s"], c["auto_s"], c["teleop_s"]), run, timer)
+        print(f"{run.name}: {n} score changes")
 
 
 def cmd_eval(args) -> None:
@@ -912,6 +934,11 @@ def main(argv: list[str] | None = None) -> None:
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--no-browser", action="store_true")
     sv.set_defaults(func=cmd_serve)
+    scp = sub.add_parser("scores", help="live scores (scores.csv) of finished runs from the broadcast overlay")
+    scp.add_argument("--runs", nargs="+", required=True)
+    scp.add_argument("--cpu", action="store_true", help="EasyOCR on the CPU (when the GPU is busy)")
+    scp.add_argument("--force", action="store_true")
+    scp.set_defaults(func=cmd_scores)
     rc = sub.add_parser("recordings", help="write analytics/recording.json for runs from their outputs")
     rc.add_argument("--runs", nargs="+", required=True)
     rc.set_defaults(func=cmd_recordings)

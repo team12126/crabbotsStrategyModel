@@ -47,7 +47,7 @@ def analyze(cfg: Config, field: Field, run_dir: Path, render_mp4: bool = True, m
         roles.summarize(feats).to_csv(out / "roles_summary.csv", index=False)
         roles.timeline_png(feats, out / "roles_timeline.png", f"{match}: roles ({cfg.roles.model if model.exists() else 'v1'})")
     # One recording per match for the visualizer (frctrack serve / frctrack viewer).
-    sc = out / "scores.csv"
+    sc = run_dir / "scores.csv"
     recording.write(recording.build(tracks, meta, field.length, field.width, a.hz, match_json,
                                     pd.read_csv(sc) if sc.exists() else None, inter,
                                     feats[["team", "t0", "t1", "role"]] if len(feats) else None),

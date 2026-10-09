@@ -145,9 +145,15 @@ by OCR, and count with inflated measurement noise. Offline RTS smoothing of posi
   robots). Offline, so a robot shows its correct number from the start of each tracklet.
   `is_locked` = posterior ≥ lock_p from ≥ lock_min_reads reads.
 
+**Live score** (`ingest/overlay_score.py`): beside the overlay clock (its box from the clock reader) the
+nearest large digits on each side are the alliance scores (alliance from the background colour), read at
+2 Hz over the match; reads off their neighbours' median are dropped, scores are made non-decreasing and
+stored as change points (`scores.csv`). Held-out check: 2026ksla final read 143–95 vs TBA 145–96 (TBA
+includes post-match adjustments).
+
 **Outputs** (`runs/<match>/`): `tracks.parquet` (+ render/debug columns) and `tracks.csv`
 (`frame, video_t_s, match_time_s, track_id, team, alliance, x_m, y_m, vx, vy, identity_confidence,
-is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography.json`, `tracklog.npz` (identity inputs),
+is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography.json`, `tracklog.npz` (identity inputs), `scores.csv` (live score),
 `annotated.mp4` (second pass, final identities; undetected robots as dashed boxes at the predicted position), `run_meta.json`, `eval.json`, `analytics/`.
 
 **Analytics.** Tracks resampled to 10 Hz per team. Interactions: opposite-alliance pairs ≤1.2 m
@@ -211,6 +217,7 @@ python -m frctrack eval-calibration                                 # leave-one-
 python -m frctrack analyze --run runs/K
 python -m frctrack serve [--port 8765]                               # visualizer with every run
 python -m frctrack viewer [--out viewer.html] [--runs runs/K ...]     # standalone visualizer file
+python -m frctrack scores --runs runs/* [--cpu]                      # live scores of finished runs
 python -m frctrack recordings --runs runs/*                          # rewrite recording.json from outputs
 python -m frctrack label-roles | train-roles | validate-roles
 ```

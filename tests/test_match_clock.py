@@ -58,3 +58,21 @@ def test_clock_needs_reads():
 def test_parse_display():
     assert parse_display("2:15") == 135 and parse_display("0:07") == 7 and parse_display("215") == 135
     assert parse_display(":20") is None and parse_display("1:75") is None
+
+
+def test_live_score_cleaning_drops_misreads_and_keeps_steps():
+    import pandas as pd
+
+    from frctrack.ingest.overlay_score import clean
+
+    t = np.arange(0, 10, 0.5)
+    red = np.where(t < 5, 10, 40)            # a 30-point burst at 5 s
+    blue = np.where(t < 3, 0, 6)
+    red[4] = 70                              # misread
+    blue[12] = 1                             # misread (scores never decrease)
+    rows = [{"video_t_s": x, "match_time_s": x, "alliance": a, "score": int(v)}
+            for x, r, b in zip(t, red, blue) for a, v in (("red", r), ("blue", b))]
+    df = clean(pd.DataFrame(rows))
+    assert df["red"].tolist() == sorted(df["red"].tolist()) and 70 not in df["red"].tolist()
+    assert df.loc[df["match_time_s"] >= 5, "red"].iloc[0] == 40 and df["red"].iloc[0] == 10
+    assert df["blue"].iloc[-1] == 6 and df["blue"].is_monotonic_increasing

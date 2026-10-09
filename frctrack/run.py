@@ -35,13 +35,31 @@ log = logging.getLogger(__name__)
 BATCH = 8
 
 
-def match_clock(cfg: Config, season: SeasonConfig, video: Path, match_start_s: float | None) -> MatchClock:
+def match_clock(cfg: Config, season: SeasonConfig, video: Path, match_start_s: float | None,
+                timer: TimerReader | None = None) -> MatchClock:
     if match_start_s is not None:
         return MatchClock.from_start(match_start_s, season)
     try:
-        return read_clock(video, season, cfg.ingest.clock, TimerReader(cfg.data / ".cache" / "easyocr"))
+        return read_clock(video, season, cfg.ingest.clock, timer or TimerReader(cfg.data / ".cache" / "easyocr"))
     except ClockError as e:
         raise SystemExit(f"cannot read the match clock ({e}); pass --match-start-s") from e
+
+
+def live_scores(cfg: Config, season: SeasonConfig, video: Path, clock: MatchClock, out_dir: Path,
+                timer: TimerReader | None = None) -> int:
+    """scores.csv (match_time_s, red, blue change points) from the broadcast overlay; 0 if unreadable."""
+    from frctrack.ingest.overlay_score import read_scores
+
+    if not season.overlay_timer_rois:
+        return 0
+    try:
+        df = read_scores(video, clock, timer or TimerReader(cfg.data / ".cache" / "easyocr"), season.overlay_timer_rois)
+    except Exception as e:  # noqa: BLE001 - scores are optional; tracking must not fail on them
+        log.warning("live score not read: %s", e)
+        return 0
+    if len(df):
+        df.to_csv(out_dir / "scores.csv", index=False)
+    return len(df)
 
 
 def bumper_crop(image: np.ndarray, xyxy: np.ndarray, face: float = 0.55) -> np.ndarray:
@@ -82,8 +100,10 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     t_start = time.time()
     match_key = schedule.match_key
     out_dir.mkdir(parents=True, exist_ok=True)
-    clock = match_clock(cfg, season, video, match_start_s)
+    timer = TimerReader(cfg.data / ".cache" / "easyocr")
+    clock = match_clock(cfg, season, video, match_start_s, timer)
     log.info("match clock: start %.2fs, teleop %.2fs", clock.auto_start_s, clock.teleop_start_s)
+    log.info("live score: %d changes read from the overlay", live_scores(cfg, season, video, clock, out_dir, timer))
     reader = VideoReader(video, cfg.ingest.process_fps, t_from=max(0.0, clock.auto_start_s - 1.0),
                          t_to=clock.end_s + 1.0)
     refs = load_references(cfg.data, match_key.split("_")[0]) if field is not None else []
