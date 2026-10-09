@@ -60,3 +60,41 @@ def _segment(t, z, R, q_accel, max_speed, coast_tau_s, v_sigma) -> np.ndarray:
             sm[2:] *= max_speed / speed
         out[i] = sm
     return out
+
+
+def fill_gaps(tracks, max_speed: float, margin_m: float = 0.5):
+    """Offline positions while a robot is not detected (in place, on the per-frame table): a gap between two
+    detections of the same team, reachable at `max_speed`, is interpolated linearly; any other gap (team
+    changes, too far, or no later detection) holds the last detected position instead of extrapolating.
+    Sets `pos_source`: 0 detected, 1 interpolated, 2 held at the last detection; vx/vy follow the positions."""
+    import numpy as np
+
+    tracks["pos_source"] = np.where(tracks["is_coasting"].to_numpy(bool), 2, 0).astype(np.int8)
+    for _, g in tracks.groupby("track_id"):
+        g = g.sort_values("frame")
+        idx = g.index.to_numpy()
+        t = g["match_time_s"].to_numpy(float)
+        xy = g[["x_m", "y_m"]].to_numpy(float).copy()
+        seen = ~g["is_coasting"].to_numpy(bool) & np.isfinite(xy).all(axis=1)
+        team = g["team"].astype("Int64").fillna(-1).to_numpy(int)
+        src = np.where(seen, 0, 2).astype(np.int8)
+        rows = np.where(seen)[0]
+        for a, b in zip(rows, np.r_[rows[1:], len(xy)]):
+            if b - a <= 1:
+                continue
+            gap = slice(a + 1, b)
+            if b < len(xy) and team[a] >= 0 and team[a] == team[b] and \
+                    np.linalg.norm(xy[b] - xy[a]) <= max_speed * (t[b] - t[a]) + margin_m:
+                w = ((t[gap] - t[a]) / max(t[b] - t[a], 1e-9))[:, None]
+                xy[gap] = (1 - w) * xy[a] + w * xy[b]
+                src[gap] = 1
+            else:
+                xy[gap] = xy[a]
+        born = np.isfinite(g[["x_m", "y_m"]].to_numpy(float)).all(axis=1)
+        xy[~born] = np.nan                                   # not yet seen: stays unknown
+        dt = np.gradient(t) if len(t) > 1 else np.ones_like(t)
+        v = (np.gradient(xy, axis=0) if len(t) > 1 else np.zeros_like(xy)) / np.where(dt > 0, dt, np.inf)[:, None]
+        tracks.loc[idx, ["x_m", "y_m"]] = xy
+        tracks.loc[idx, ["vx", "vy"]] = np.where(seen[:, None], g[["vx", "vy"]].to_numpy(float), v)
+        tracks.loc[idx, "pos_source"] = src
+    return tracks

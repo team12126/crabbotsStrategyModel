@@ -96,15 +96,31 @@ class StaticFilter:
             self.history.popleft()
         n = len(self.history)
         full = n and t - self.history[0][0] >= 0.8 * self.window_s
-        keep = []
-        for d in dets:
-            hits = sum(any(_iou(d.xyxy, b) > self.iou for b in boxes) for _, boxes in self.history)
-            if not (full and hits >= self.frac * n):
-                keep.append(d)
+        keep = list(dets)
+        if full and dets:
+            H = [(k, b) for k, (_, boxes) in enumerate(self.history) for b in boxes]
+            if H:
+                ent = np.array([k for k, _ in H])
+                iou = _iou_matrix(np.array([d.xyxy for d in dets]), np.array([b for _, b in H]))
+                keep = []
+                for i, d in enumerate(dets):
+                    hits = len(np.unique(ent[iou[i] > self.iou]))      # history entries with a match
+                    if hits < self.frac * n:
+                        keep.append(d)
         if t - self._last >= self.every_s:
             self.history.append((t, [d.xyxy.copy() for d in dets]))
             self._last = t
         return keep
+
+
+def _iou_matrix(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """IoU of every box in A (N, 4) with every box in B (M, 4)."""
+    x1 = np.maximum(A[:, None, 0], B[None, :, 0]); y1 = np.maximum(A[:, None, 1], B[None, :, 1])
+    x2 = np.minimum(A[:, None, 2], B[None, :, 2]); y2 = np.minimum(A[:, None, 3], B[None, :, 3])
+    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    area = lambda X: (X[:, 2] - X[:, 0]) * (X[:, 3] - X[:, 1])  # noqa: E731
+    union = area(A)[:, None] + area(B)[None, :] - inter
+    return np.where(union > 0, inter / np.where(union > 0, union, 1), 0.0)
 
 
 def _iou(a: np.ndarray, b: np.ndarray) -> float:

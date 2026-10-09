@@ -101,6 +101,9 @@ centres, config landmarks; one class per point, both seasons; a pose head failed
 fitted like hand-marked points. Training labels are projected from already-calibrated events' registered
 frames (tags only when facing the camera); held-out events are never used for training.
 
+Video decoding: sparse passes (clock, live score, sampling) use the GPU's decoder (ffmpeg -hwaccel cuda,
+only kept frames copied back; `FRCTRACK_GPU_DECODE=0` disables); every-frame passes decode on the CPU.
+
 **Detection.** YOLO11s @1280, classes robot_red / robot_blue / bumper; hue augmentation off.
 Bumpers attach to the containing robot box; bumper colour must agree with the class (else the
 alliance is ambiguous and the detection is not associated). Ground point = bumper bottom-centre
@@ -125,7 +128,10 @@ confident detection for 0.3 s re-acquires a released/duplicate track. Innovation
 Optional visual following (`tracking.follow_max_s` > 0, `follow.py`): a robot the detector misses
 is found again by template matching its last detected appearance near its previous box, for up to
 follow_max_s; followed boxes must pass the gate, never take another detection's spot, are not read
-by OCR, and count with inflated measurement noise. Offline RTS smoothing of positions.
+by OCR, and count with inflated measurement noise. Offline RTS smoothing of positions; then, while a robot is not detected, its position is interpolated
+between the detections before and after when both carry the same team and the distance is reachable
+at max speed, else held at the last detection (`pos_source` 0 detected / 1 interpolated / 2 held);
+the video stops drawing a held robot after 2 s, recordings mark it as lost (state 3).
 
 **Identity.**
 * OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest

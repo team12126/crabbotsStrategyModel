@@ -645,6 +645,10 @@ def cmd_reassign(args) -> None:
     df["identity_confidence"] = np.where(ti >= 0, conf[rr, kk], 0.0)
     df["is_locked"] = locked[rr, kk] & (ti >= 0)
     df["tracklet"] = tracklet_id[rr, kk]
+    from frctrack.tracking.smoother import fill_gaps
+
+    space = cfg.tracking.field if meta.get("space") == "field" else cfg.tracking.pixel
+    fill_gaps(df, space.max_speed)
     write_tracks(df, run_dir)
     meta["n_tracklets"] = len(tracklets)
     meta["eval"] = evaluate_run(cfg, args, run_dir)

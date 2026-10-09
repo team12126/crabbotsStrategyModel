@@ -144,3 +144,25 @@ def test_follower_finds_the_robot_again_and_yields_to_detections():
     assert f.follow(0, frame(112, 205), 5.0, [], "red") is None                                  # too old
     blank = cv2.GaussianBlur(bg, (31, 31), 0)
     assert f.follow(0, blank, 0.3, [], "red") is None                                             # gone
+
+
+def test_fill_gaps_interpolates_same_robot_and_holds_otherwise():
+    import pandas as pd
+
+    from frctrack.tracking.smoother import fill_gaps
+
+    t = np.arange(0, 3.0, 0.5)
+    rows = []
+    for k, (xs, coast, teams) in enumerate([
+            ([0, 9, 9, 9, 2, 2], [0, 1, 1, 1, 0, 0], [5, 5, 5, 5, 5, 5]),     # same team, reachable: interpolate
+            ([0, 9, 9, 9, 2, 2], [0, 1, 1, 1, 0, 0], [5, 5, 5, 5, 6, 6]),     # team changes: hold
+            ([0, 9, 9, 9, 9, 9], [0, 1, 1, 1, 1, 1], [5] * 6)]):               # never seen again: hold
+        for i in range(len(t)):
+            rows.append({"frame": i, "track_id": k, "match_time_s": t[i], "x_m": float(xs[i]), "y_m": 0.0,
+                         "vx": 0.0, "vy": 0.0, "is_coasting": bool(coast[i]), "team": teams[i]})
+    df = fill_gaps(pd.DataFrame(rows).astype({"team": "Int64"}), max_speed=5.0)
+    x = {k: g.sort_values("frame")["x_m"].round(3).tolist() for k, g in df.groupby("track_id")}
+    src = {k: g.sort_values("frame")["pos_source"].tolist() for k, g in df.groupby("track_id")}
+    assert x[0] == [0, 0.5, 1.0, 1.5, 2, 2] and src[0] == [0, 1, 1, 1, 0, 0]
+    assert x[1] == [0, 0, 0, 0, 2, 2] and src[1] == [0, 2, 2, 2, 0, 0]
+    assert x[2] == [0] * 6 and src[2] == [0, 2, 2, 2, 2, 2]

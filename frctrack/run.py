@@ -28,7 +28,7 @@ from frctrack.output.render import render_video
 from frctrack.output.writer import write_tracks
 from frctrack.tracking.follow import Follower
 from frctrack.tracking.reid import hsv_embedding
-from frctrack.tracking.smoother import rts_smooth
+from frctrack.tracking.smoother import fill_gaps, rts_smooth
 from frctrack.tracking.tracker import Tracker
 
 log = logging.getLogger(__name__)
@@ -258,6 +258,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     df["identity_confidence"] = np.where(ti >= 0, conf[rr, kk], 0.0)
     df["is_locked"] = locked[rr, kk] & (ti >= 0)
     df["tracklet"] = tracklet_id[rr, kk]
+    fill_gaps(df, sc.max_speed)          # undetected stretches: interpolate between detections or hold, never drift
     write_tracks(df, out_dir)
     with open(out_dir / "identity_events.jsonl", "w") as f:
         for e in locker.events:

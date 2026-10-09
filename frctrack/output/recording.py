@@ -10,7 +10,8 @@ Format "frctrack-recording", version 1 (all times in match seconds: auto is [0, 
     clock   {auto_s, teleop_s}
     hz, n   sample rate and number of samples (sample i is at i / hz)
     robots  [{slot, alliance, x: [cm], y: [cm], state: "0112..", teams: [[i, "254"], ...]}]
-            state per sample: 0 not seen yet, 1 detected, 2 predicted (not detected); `teams` lists label
+            state per sample: 0 not seen yet, 1 detected, 2 not detected (interpolated, or held < 2 s),
+            3 not detected for > 2 s, shown at its last detection; `teams` lists label
             changes (sample index, team number or "?")
     score   {t: [s], red: [...], blue: [...]} | null  live score read from the broadcast overlay
     scoring [{t, alliance, points, teams}]            score increases credited to robots in the scoring zone
@@ -58,6 +59,12 @@ def build(tracks: pd.DataFrame, meta: dict, length: float, width: float, hz: flo
         xy = sub[["x_m", "y_m"]].to_numpy(float)
         seen = np.isfinite(xy).all(axis=1)
         state = np.where(seen, np.where(sub["is_coasting"].fillna(True).to_numpy(bool), 2, 1), 0)
+        if "pos_source" in sub:                       # held at the last detection for > 2 s: state 3
+            held = (sub["pos_source"].fillna(0).to_numpy(int) == 2) & seen
+            run = np.zeros(len(held))
+            for i in range(1, len(held)):
+                run[i] = run[i - 1] + 1 if held[i] else 0
+            state[held & (run > 2 * hz)] = 3
         if seen.any():                      # hold the last known position; before the first, the first one
             idx = np.where(seen, np.arange(len(t)), -1)
             idx = np.maximum.accumulate(idx)

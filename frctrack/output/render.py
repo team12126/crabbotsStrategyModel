@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 COLORS = {"red": (40, 40, 230), "blue": (230, 120, 30)}
+HOLD_DRAW_S = 2.0                   # how long a robot held at its last detection is still drawn
 
 
 class VideoWriter:
@@ -101,6 +102,7 @@ def render_video(video: Path, tracks, out_path: Path, fps: float, title: str = "
     writer = None
     wanted = set(frames)
     last_size: dict[int, tuple[float, float]] = {}
+    held_since: dict[int, float] = {}
     for frame in reader:
         if frame.idx > frames[-1]:
             break
@@ -111,6 +113,14 @@ def render_video(video: Path, tracks, out_path: Path, fps: float, title: str = "
         for r in g.itertuples():
             if r.x_m != r.x_m:          # NaN: unborn
                 continue
+            # Held at the last detection (not seen, no later detection to interpolate to): drawn for
+            # HOLD_DRAW_S, then not at all - a box on empty carpet is worse than none.
+            if getattr(r, "pos_source", 0) == 2:
+                held_since.setdefault(r.track_id, r.match_time_s)
+                if r.match_time_s - held_since[r.track_id] > HOLD_DRAW_S:
+                    continue
+            else:
+                held_since.pop(r.track_id, None)
             box = None if r.box_x1 != r.box_x1 else np.array([r.box_x1, r.box_y1, r.box_x2, r.box_y2])
             if box is not None:
                 last_size[r.track_id] = (box[2] - box[0], box[3] - box[1])

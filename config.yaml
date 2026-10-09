@@ -70,7 +70,7 @@ detection:
   epochs_pretrain: 60
   epochs_finetune: 100
   batch: 8
-  workers: 2                         # DataLoader processes (each ~2 GB commit; the pagefile lives on C:)
+  workers: 4                         # DataLoader processes (each ~2 GB commit; 48 GB RAM, check commit headroom)
   val_frac: 0.15
 
 tracking:
