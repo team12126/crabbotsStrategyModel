@@ -157,6 +157,11 @@ source-zone time, zone transitions, path ratio, cyclicity, speed, coasting fract
 detected (an undetected robot coasts in place); v1 = config-weighted scores for the active roles; v2 =
 LightGBM over offensive/defensive/support on features + v1 scores, trained on hand-labelled windows of
 frozen runs (`labels/roles_runs`), compared by per-match grouped CV (macro-F1, mean over seeds).
+Labelling convention (trajectory-only, 5 s windows): offensive = scoring cycle on the own side
+(2026: alliance zone and hub; 2025: reef, processor, and loading at the own coral stations);
+defensive = in the opponents' half near their robots, scoring or loading areas; support = 2026
+neutral-zone fuel collection / ferrying; idle = stationary while detected. Windows that are
+ambiguous without video (e.g. stationary with fuel, waiting for the hub) are left unlabelled.
 Validation: Spearman of alliance offensive time vs alliance teleop points, and within each match
 red-minus-blue offensive share vs red-minus-blue teleop points (controls for season scale and tracking
 coverage).
