@@ -96,6 +96,11 @@ homographies; other cameras fail to register → robots coast), every 30 frames 
 and on cuts, EMA-smoothed. Pixel→floor = undistort → exact floor homography; the measurement
 covariance is J Σ Jᵀ (far robots are noisier). Only points inside the reference's view region count.
 
+Automatic calibration (`calibration/keypoints.py`): a YOLO pose model predicts named field points (tag
+centres, config landmarks; one model for both seasons) on frames around a chosen time; their medians are
+fitted like hand-marked points. Training labels are projected from already-calibrated events' registered
+frames (tags only when facing the camera); held-out events are never used for training.
+
 **Detection.** YOLO11s @1280, classes robot_red / robot_blue / bumper; hue augmentation off.
 Bumpers attach to the containing robot box; bumper colour must agree with the class (else the
 alliance is ambiguous and the detection is not associated). Ground point = bumper bottom-centre
@@ -215,7 +220,9 @@ python -m frctrack autolabel --round R --survey                    # survey fram
 python -m frctrack clean-labels --src R --dst Rc                     # drop static field structures
 python -m frctrack train-detector --stage finetune --rounds R... [--epochs --init --name --base --batch]
 python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed held-out test set
-python -m frctrack calibrate --match K --t S [--auto] [--points JSON]
+python -m frctrack calibrate --match K --t S [--auto] [--points JSON] [--keypoints v1]
+python -m frctrack keypoint-dataset | train-keypoints | eval-keypoint-calibration --events E...
+python -m frctrack event --event E [--quals-only]                  # download, auto-calibrate, track, profile
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]
 python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM...]
 python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render] [--out DIR]

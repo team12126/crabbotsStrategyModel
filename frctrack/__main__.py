@@ -398,7 +398,23 @@ def cmd_calibrate(args) -> None:
     event_key = args.match.split("_")[0]
     name = args.name or f"{args.match}_t{int(args.t)}"
     auto = {}
-    if args.auto:
+    if args.keypoints:
+        # Automatic: field keypoints predicted on frames around --t (static camera), camera fitted to them.
+        from ultralytics import YOLO
+
+        from frctrack.calibration.keypoints import fit_from_keypoints, keypoint_names, predict
+        from frctrack.calibration.reference import save_reference
+
+        model = YOLO(str(cfg.data / "models" / "keypoints" / args.keypoints / "best.pt"))
+        imgs = [reader.frame_at(min(max(0.0, args.t + dt), reader.duration_s - 0.1)).image for dt in np.linspace(-8, 8, 9)]
+        pts = predict(model, imgs, keypoint_names(_keypoint_fields(args)), year)
+        h, w = frame.image.shape[:2]
+        fit = fit_from_keypoints(pts, field, (w, h))
+        if fit is None:
+            raise SystemExit(f"automatic calibration failed ({len(pts)} keypoints found); mark points by hand")
+        ref = save_reference(cfg.data, event_key, name, frame.image, {k: v.tolist() for k, v in pts.items()},
+                             field.points3d, fit[2], {}, cfg.calibration.max_reproj_px)
+    elif args.auto:
         from frctrack.calibration.tags import TagDetector, as_points, observe
 
         region = json.loads(args.points.read_text()).get("region") if args.points else None
@@ -406,7 +422,9 @@ def cmd_calibrate(args) -> None:
         obs = observe(frames, TagDetector(), set(field.apriltags), region)
         print("auto tags:", [(o.tag_id, o.n_frames, round(o.spread_px, 2)) for o in obs])
         auto = as_points(obs)
-    if args.points or auto:
+    if args.keypoints:
+        pass
+    elif args.points or auto:
         try:
             ref = manual.from_file(cfg.data, event_key, name, frame.image, field, args.points, auto,
                                    max_rms_px=cfg.calibration.max_reproj_px)
@@ -897,6 +915,56 @@ def cmd_profiles(args) -> None:
     print(f"{len(prof['teams'])} teams -> {out}")
 
 
+def cmd_event(args) -> None:
+    """Scout a whole event: download its match videos, calibrate automatically (field keypoints), track every
+    match, then rebuild recordings' profiles. Resumable: each step skips what is already done."""
+    import subprocess
+    import sys
+
+    from frctrack.calibration.reference import load_references
+    from frctrack.harvest.download import BOT_CHECK, fetch_video, kept_video, videos_dir
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    m = Manifest(cfg.manifest_path)
+    rows = m.query("SELECT match_key, year, event_key, video_id, video_offset_s FROM matches WHERE event_key=? "
+                   "AND video_id IS NOT NULL ORDER BY match_key", (args.event,))
+    if args.quals_only:
+        rows = [r for r in rows if "_qm" in r["match_key"]]
+    if not rows:
+        raise SystemExit(f"no matches with videos for {args.event} in the manifest (run 'harvest --crawl-only' first)")
+    year = rows[0]["year"]
+    print(f"{args.event}: {len(rows)} matches with video")
+    if not args.skip_download:
+        dst_dir = videos_dir(cfg.data, year, args.event)
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for r in rows:
+            if kept_video(cfg.data, r["match_key"]) is not None:
+                continue
+            try:
+                video, _ = fetch_video(r["video_id"], dst_dir / r["match_key"], cfg, r["video_offset_s"] or 0.0)
+                m.update_match(r["match_key"], keep_video=1)
+                print(f"downloaded {video.name}")
+            except Exception as e:  # noqa: BLE001
+                print(f"! {r['match_key']}: {str(e).splitlines()[0][:160]}")
+                if BOT_CHECK in str(e):
+                    raise SystemExit("YouTube bot check: re-run this command later (it resumes)") from e
+    have = [r["match_key"] for r in rows if kept_video(cfg.data, r["match_key"]) is not None]
+    py = [sys.executable, "-m", "frctrack"]
+    if not load_references(cfg.data, args.event) and have:
+        subprocess.run([*py, "calibrate", "--match", have[0], "--t", str(args.calib_t), "--keypoints", args.keypoints],
+                       check=False)
+    if not load_references(cfg.data, args.event):
+        raise SystemExit(f"{args.event} is not calibrated: run 'calibrate' by hand, then re-run this command")
+    for key in have:
+        if (cfg.paths.runs / key / "tracks.parquet").exists():
+            continue
+        subprocess.run([*py, "run", "--match", key, "--no-render"], check=False)
+    subprocess.run([*py, "profiles"], check=False)
+    print(f"done: {sum((cfg.paths.runs / k / 'tracks.parquet').exists() for k in have)} of {len(rows)} matches tracked;"
+          " view with 'frctrack serve'")
+
+
 def cmd_eval(args) -> None:
     cfg = _setup(args)
     print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
@@ -994,6 +1062,7 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--auto", action="store_true", help="add AprilTag corners detected across the video")
     c.add_argument("--frames", type=int, default=40, help="frames sampled for --auto")
     c.add_argument("--name")
+    c.add_argument("--keypoints", help="automatic: field keypoint model data/models/keypoints/<name>")
     c.set_defaults(func=cmd_calibrate)
 
     r = sub.add_parser("run", help="process one match video into runs/<match_key>/")
@@ -1050,6 +1119,13 @@ def main(argv: list[str] | None = None) -> None:
     scp.add_argument("--cpu", action="store_true", help="EasyOCR on the CPU (when the GPU is busy)")
     scp.add_argument("--force", action="store_true")
     scp.set_defaults(func=cmd_scores)
+    evp = sub.add_parser("event", help="scout an event: download videos, auto-calibrate, track all matches, profiles")
+    evp.add_argument("--event", required=True)
+    evp.add_argument("--keypoints", default="v1", help="field keypoint model for automatic calibration")
+    evp.add_argument("--calib-t", type=float, default=60.0, help="video time used for the calibration frame")
+    evp.add_argument("--quals-only", action="store_true")
+    evp.add_argument("--skip-download", action="store_true")
+    evp.set_defaults(func=cmd_event)
     pf = sub.add_parser("profiles", help="team scouting profiles over all runs (data/profiles.json)")
     pf.add_argument("--out")
     pf.set_defaults(func=cmd_profiles)
