@@ -147,6 +147,7 @@ class DetectionConfig:
     workers: int = 4
     val_frac: float = 0.15
     tta: bool = False                  # test-time augmentation in `run` (higher recall, slower)
+    static_window_s: float = 10.0      # detections fixed in the image this long are dropped (field structures)
 
 
 @dataclass(frozen=True)

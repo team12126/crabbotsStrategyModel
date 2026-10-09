@@ -92,7 +92,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     calibrator = ReferenceCalibrator(refs, cfg.calibration, season.overlay_masks,
                                      moving=cfg.ingest.camera_mode == "moving") if refs else None
     cuts = CutDetector(cfg.ingest.cut_threshold)
-    static = StaticFilter()
+    static = StaticFilter(window_s=cfg.detection.static_window_s)
     det_w = detector_weights(cfg, detector_name)
     detector = Detector(det_w, cfg.detection, augment=cfg.detection.tta)
     ocr_w = cfg.data / "models" / "ocr" / cfg.identity.ocr_model / "best.pt"
