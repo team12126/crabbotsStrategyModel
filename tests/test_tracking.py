@@ -119,3 +119,28 @@ def test_temporal_tubes_fill_gaps_and_drop_flicker():
     assert len(tubes) == 1 and tubes[0].label == 0
     b = tubes[0].box_at(33)
     assert b is not None and abs(b[0] - 133) < 1e-6                   # interpolated across the gap
+
+
+def test_follower_finds_the_robot_again_and_yields_to_detections():
+    import cv2
+
+    from frctrack.detection.infer import Detection
+    from frctrack.tracking.follow import Follower
+
+    rng = np.random.default_rng(0)
+    bg = rng.integers(60, 90, (360, 640, 3), dtype=np.uint8)
+    robot = cv2.GaussianBlur(rng.integers(0, 255, (40, 60, 3), dtype=np.uint8), (7, 7), 0)    # textured, smooth
+
+    def frame(x, y):
+        im = bg.copy()
+        im[y:y + 40, x:x + 60] = robot
+        return im
+
+    f = Follower(max_s=2.0)
+    f.remember(0, frame(100, 200), Detection(np.array([100, 200, 160, 240.0]), 0.9, "red", 1.0), 0.0)
+    d = f.follow(0, frame(108, 203), 0.1, [], "red")
+    assert d is not None and d.followed and np.allclose(d.xyxy, [108, 203, 168, 243], atol=2)
+    assert f.follow(0, frame(112, 205), 0.2, [np.array([112, 205, 172, 245.0])], "red") is None   # taken
+    assert f.follow(0, frame(112, 205), 5.0, [], "red") is None                                  # too old
+    blank = cv2.GaussianBlur(bg, (31, 31), 0)
+    assert f.follow(0, blank, 0.3, [], "red") is None                                             # gone

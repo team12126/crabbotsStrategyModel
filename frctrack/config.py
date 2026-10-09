@@ -178,6 +178,9 @@ class TrackingConfig:
     dup_s: float = 0.5                # two tracks overlapping this long -> release the staler one
     lost_s: float = 0.5               # a track unmatched this long may re-acquire an unclaimed robot
     smoother: str = "rts"
+    follow_max_s: float = 0.0          # visual following of missed robots for up to this long (0 = off)
+    follow_min_score: float = 0.6      # template match (normalised correlation) needed
+    follow_r_scale: float = 4.0        # measurement variance multiplier for followed boxes
 
 
 @dataclass(frozen=True)

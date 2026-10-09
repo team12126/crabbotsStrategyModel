@@ -21,6 +21,7 @@ class Detection:
     alliance_p: float
     bumper_xyxy: np.ndarray | None = None
     embedding: np.ndarray | None = None
+    followed: bool = False           # not detected: found by visual following (tracking/follow.py)
 
     @property
     def ground_px(self) -> np.ndarray:

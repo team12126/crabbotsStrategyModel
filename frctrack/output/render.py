@@ -45,6 +45,17 @@ class TrackDraw:
     label: str                     # team number or "T<id>"
     locked: bool
     coasting: bool
+    size: tuple[float, float] | None = None   # last seen box (w, h): drawn dashed while not detected
+
+
+def _dashed_rect(img: np.ndarray, p1: tuple[int, int], p2: tuple[int, int], color, dash: int = 8) -> None:
+    (x1, y1), (x2, y2) = p1, p2
+    for a, b in (((x1, y1), (x2, y1)), ((x2, y1), (x2, y2)), ((x2, y2), (x1, y2)), ((x1, y2), (x1, y1))):
+        n = max(1, int(np.hypot(b[0] - a[0], b[1] - a[1]) // dash))
+        for i in range(0, n, 2):
+            s, e = i / n, min(1.0, (i + 1) / n)
+            cv2.line(img, (int(a[0] + (b[0] - a[0]) * s), int(a[1] + (b[1] - a[1]) * s)),
+                     (int(a[0] + (b[0] - a[0]) * e), int(a[1] + (b[1] - a[1]) * e)), color, 2, cv2.LINE_AA)
 
 
 def draw(image: np.ndarray, items: list[TrackDraw], header: str = "") -> np.ndarray:
@@ -57,11 +68,18 @@ def draw(image: np.ndarray, items: list[TrackDraw], header: str = "") -> np.ndar
             cv2.rectangle(out, (x1, y1), (x2, y2), c, 3 if it.locked else 1)
             anchor = (x1, max(14, y1 - 4))
         elif it.point_px is not None and np.isfinite(it.point_px).all():
+            # Not detected in this frame: the tracker's predicted position (ground point), drawn as a
+            # dashed box of the robot's last seen size.
             p = tuple(int(v) for v in it.point_px)
-            cv2.circle(out, p, 7, c, 1, cv2.LINE_AA)
-            cv2.drawMarker(out, p, c, cv2.MARKER_CROSS, 10, 1)
-            anchor = (p[0] + 8, p[1] - 8)
-            text += " (c)"
+            if it.size is not None:
+                w, h = it.size
+                x1, y1 = int(p[0] - w / 2), int(p[1] - h)
+                _dashed_rect(out, (x1, y1), (int(p[0] + w / 2), p[1]), c)
+                anchor = (x1, max(14, y1 - 4))
+            else:
+                cv2.circle(out, p, 7, c, 1, cv2.LINE_AA)
+                anchor = (p[0] + 8, p[1] - 8)
+            text += " ?"
         else:
             continue
         cv2.putText(out, text, anchor, cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4, cv2.LINE_AA)
@@ -82,6 +100,7 @@ def render_video(video: Path, tracks, out_path: Path, fps: float, title: str = "
     reader = VideoReader(video, t_from=frames[0] / fps - 0.01 if frames else 0.0)
     writer = None
     wanted = set(frames)
+    last_size: dict[int, tuple[float, float]] = {}
     for frame in reader:
         if frame.idx > frames[-1]:
             break
@@ -93,9 +112,12 @@ def render_video(video: Path, tracks, out_path: Path, fps: float, title: str = "
             if r.x_m != r.x_m:          # NaN: unborn
                 continue
             box = None if r.box_x1 != r.box_x1 else np.array([r.box_x1, r.box_y1, r.box_x2, r.box_y2])
+            if box is not None:
+                last_size[r.track_id] = (box[2] - box[0], box[3] - box[1])
             pt = project(frame.idx, np.array([[r.x_m, r.y_m]]))[0] if box is None and project else None
             label = f"T{r.track_id}" if pd.isna(r.team) else str(int(r.team))
-            items.append(TrackDraw(r.track_id, r.alliance, box, pt, label, bool(r.is_locked), bool(r.is_coasting)))
+            items.append(TrackDraw(r.track_id, r.alliance, box, pt, label, bool(r.is_locked), bool(r.is_coasting),
+                                   last_size.get(r.track_id)))
         first = g.iloc[0]
         header = f"{title}  {first.period}  t={first.match_time_s:6.1f}s"
         if writer is None:

@@ -183,6 +183,13 @@ class Tracker:
                           if o is not tr and o.born and o.alliance == tr.alliance)
         return bool(near_dets or near_tracks)
 
+    def update_followed(self, tr: Track, det: Detection, z: np.ndarray, R: np.ndarray, t: float) -> bool:
+        """Apply a visually followed box to a track the detector missed this step, if it passes the gate."""
+        if tr.det is not None or not tr.born or tr.released or self._cost(tr, det, z, R, t) >= INF:
+            return False
+        self._update(tr, det, z, R, t, ambiguous=True)
+        return True
+
     def _update(self, tr: Track, det: Detection, z: np.ndarray, R: np.ndarray, t: float, ambiguous: bool) -> None:
         tr.jumped = tr.hits > 0 and float(np.linalg.norm(z - tr.pos)) > self.sc.jump
         tr.x, tr.P = kalman.update(tr.x, tr.P, z, R, self.sc.max_speed)

@@ -26,6 +26,7 @@ from frctrack.ingest.match_clock import ClockError, MatchClock, TimerReader, rea
 from frctrack.ingest.video import VideoReader
 from frctrack.output.render import render_video
 from frctrack.output.writer import write_tracks
+from frctrack.tracking.follow import Follower
 from frctrack.tracking.reid import hsv_embedding
 from frctrack.tracking.smoother import rts_smooth
 from frctrack.tracking.tracker import Tracker
@@ -100,6 +101,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     if ocr is None:
         log.warning("no OCR model at %s: identities cannot be read", ocr_w)
     tracker = Tracker(cfg.tracking, space)
+    follower = Follower(cfg.tracking.follow_max_s, cfg.tracking.follow_min_score) if cfg.tracking.follow_max_s > 0 else None
     locker = IdentityLocker(schedule, cfg.identity)
     sc = cfg.tracking.field if space == "field" else cfg.tracking.pixel
     R_px = np.eye(2) * cfg.tracking.pixel.meas_sigma ** 2
@@ -128,12 +130,27 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
                 if calib.valid and (cut or r % cfg.calibration.fixed_every_n == 0):
                     calib_rows.append({"frame": frame.idx, "ref": calib.ref.name, "M": calib.floor.M.round(6).tolist()})
             tracks = tracker.step(frame.t_s, dets, measure)
+            if follower is not None and measure is not None:
+                # Keep a box on robots the detector missed: their last detected appearance, found again.
+                if cut:
+                    follower.reset()
+                for tr in tracks:
+                    if tr.det is not None:
+                        follower.remember(tr.track_id, frame.image, tr.det, frame.t_s)
+                taken = [d.xyxy for d in dets]
+                for tr in tracks:
+                    if tr.det is None and tr.born and not tr.released:
+                        d = follower.follow(tr.track_id, frame.image, frame.t_s, taken, tr.alliance)
+                        m = measure(d) if d is not None else None
+                        if m is not None and tracker.update_followed(tr, d, m[0], m[1] * cfg.tracking.follow_r_scale,
+                                                                     frame.t_s):
+                            taken.append(d.xyxy)
             mt = clock.match_time(frame.t_s)
             # Bumper OCR, constrained to each track's alliance.
             reads, crops, cands, tids, alls = {}, [], [], [], []
             for tr in tracks:
                 b = None
-                if tr.det is not None:
+                if tr.det is not None and not tr.det.followed:      # followed boxes are not read (no OCR on guesses)
                     b = tr.det.bumper_xyxy
                     if b is None:                     # no bumper box: its band is in the robot box's bottom
                         x1, y1, x2, y2 = tr.det.xyxy
