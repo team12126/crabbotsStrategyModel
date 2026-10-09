@@ -170,11 +170,14 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             meas_R.append(Rs)
             for tr in tracks:
                 box = tr.det.xyxy if tr.det is not None else np.full(4, np.nan)
+                bump = tr.det.bumper_xyxy if tr.det is not None and tr.det.bumper_xyxy is not None else np.full(4, np.nan)
                 rows.append({"frame": frame.idx, "video_t_s": frame.t_s, "match_time_s": mt,
                              "period": clock.period(frame.t_s), "track_id": tr.track_id, "alliance": tr.alliance,
                              "born": tr.born, "x_f": tr.pos[0], "y_f": tr.pos[1], "vx_f": tr.vel[0], "vy_f": tr.vel[1],
                              "is_coasting": bool(tr.is_coasting or not tr.born),
                              "box_x1": box[0], "box_y1": box[1], "box_x2": box[2], "box_y2": box[3],
+                             "box_conf": tr.det.conf if tr.det is not None else np.nan,
+                             "bumper_x1": bump[0], "bumper_y1": bump[1], "bumper_x2": bump[2], "bumper_y2": bump[3],
                              "calibrated": bool(calib is not None and calib.valid)})
     F = len(times)
     if F == 0:

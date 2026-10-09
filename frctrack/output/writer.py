@@ -7,7 +7,8 @@ import pandas as pd
 
 COLUMNS = ["frame", "video_t_s", "match_time_s", "track_id", "team", "alliance", "x_m", "y_m", "vx", "vy",
            "identity_confidence", "is_locked", "is_coasting"]
-EXTRA = ["period", "box_x1", "box_y1", "box_x2", "box_y2", "calibrated", "reacquired", "tracklet"]
+EXTRA = ["period", "box_x1", "box_y1", "box_x2", "box_y2", "box_conf", "bumper_x1", "bumper_y1", "bumper_x2",
+         "bumper_y2", "calibrated", "reacquired", "tracklet"]
 
 
 def write_tracks(df: pd.DataFrame, out_dir: Path) -> None:
