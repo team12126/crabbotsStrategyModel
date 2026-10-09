@@ -102,3 +102,20 @@ def test_static_filter_drops_structures_not_moving_robots():
         out.append(sf(t, [sign, robot]))
     assert all(any(d.alliance == "red" for d in o) for o in out)          # moving robot always kept
     assert not any(any(d.alliance == "blue" for d in o) for o in out[-50:])   # static sign dropped
+
+
+def test_temporal_tubes_fill_gaps_and_drop_flicker():
+    from frctrack.detection.temporal import good_tubes, link
+
+    frames = []
+    for f in range(0, 90, 3):
+        dets = []
+        if f not in (30, 33, 36):                                    # detector misses 3 samples
+            dets.append((0, 0.8, np.array([100.0 + f, 100, 150 + f, 150])))
+        if f == 45:
+            dets.append((1, 0.3, np.array([500.0, 500, 520, 520])))   # one-off false positive
+        frames.append((f, dets))
+    tubes = good_tubes(link(frames, max_gap=30), fps=30.0)
+    assert len(tubes) == 1 and tubes[0].label == 0
+    b = tubes[0].box_at(33)
+    assert b is not None and abs(b[0] - 133) < 1e-6                   # interpolated across the gap

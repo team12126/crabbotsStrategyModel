@@ -133,15 +133,21 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             tracks = tracker.step(frame.t_s, dets, measure)
             mt = clock.match_time(frame.t_s)
             # Bumper OCR, constrained to each track's alliance.
-            reads, crops, cands, tids = {}, [], [], []
+            reads, crops, cands, tids, alls = {}, [], [], [], []
             for tr in tracks:
-                b = tr.det.bumper_xyxy if tr.det is not None else None
+                b = None
+                if tr.det is not None:
+                    b = tr.det.bumper_xyxy
+                    if b is None:                     # no bumper box: its band is in the robot box's bottom
+                        x1, y1, x2, y2 = tr.det.xyxy
+                        b = np.array([x1, y2 - 0.45 * (y2 - y1), x2, y2])
                 if b is not None and b[3] - b[1] >= cfg.identity.bumper_min_px:
                     crops.append(bumper_crop(frame.image, b))
                     cands.append(schedule.teams(tr.alliance))
                     tids.append(tr.track_id)
+                    alls.append(tr.alliance)
             if ocr is not None and crops:
-                for tid, res in zip(tids, ocr.score_batch(crops, cands)):
+                for tid, res in zip(tids, ocr.score_batch(crops, cands, alls)):
                     reads[tid] = res
                     tl_reads.append((r, tid, *res))
             if save_crops and r % cfg.identity.crop_every_n == 0:
@@ -228,8 +234,6 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
         "registrations": calib_rows}, indent=1))
     if crop_rows:
         pd.DataFrame(crop_rows).to_parquet(out_dir / "crops.parquet", index=False)
-    if render:
-        render_run(cfg, out_dir)
     meta = {"match_key": match_key, "video": str(video), "space": space, "clock": clock.__dict__, "frames": F,
             "fps": reader.out_fps, "calibrated_frac": round(calib_ok / F, 3) if calibrator else None,
             "schedule": {"red": list(schedule.red), "blue": list(schedule.blue)},
@@ -237,6 +241,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             "n_reads": len(tl_reads), "n_tracklets": len(tracklets), "n_identity_events": len(locker.events),
             "git": _git_sha(), "seconds": round(time.time() - t_start, 1)}
     (out_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
+    if render:
+        render_run(cfg, out_dir)
     return meta
 
 
@@ -264,12 +270,32 @@ def render_run(cfg: Config, run_dir: Path) -> Path:
     return out
 
 
+ROBOT_ENVELOPE_M = (1.4, 1.2)       # generous robot height and depth (metres)
+MAX_ENVELOPE_RATIO = 1.7            # box height vs. the envelope's projected height
+
+
+def envelope_ratio(floor, ground_px: np.ndarray, box: np.ndarray, z: np.ndarray) -> float:
+    """Box height relative to the image height of a robot-sized envelope (ROBOT_ENVELOPE_M tall and deep,
+    extending away from the camera) standing at field position z. Robots stay below ~1.4; field
+    structures detected as robots (a hub with its net) are ~2 or more."""
+    h, depth = ROBOT_ENVELOPE_M
+    cam_xy = floor.cam.position()[:2]
+    u = (z - cam_xy) / max(1e-6, float(np.linalg.norm(z - cam_xy)))
+    tops = floor.point_to_pixel(np.array([[*(z + s * u), h] for s in np.linspace(0, depth, 5)]))[:, 1]
+    return float((box[3] - box[1]) / max(1.0, box[3] - tops.min()))
+
+
 def _field_measure(calib, field: Field, sigma_px: float, margin: float):
     def measure(d):
         p = d.ground_px
         if not calib.usable(p[None])[0]:
             return None
         z, R = calib.floor.measurement(p, sigma_px)
-        # Robots stand on the carpet and cannot be inside a field structure (hub, reef).
-        return (z, R) if field.contains(z, margin) and not field.in_obstacle(z, shrink=0.15) else None
+        # Robots stand on the carpet, cannot be inside a field structure (hub, reef), and are not
+        # taller than a robot envelope (a hub with its net detected as a robot is).
+        if not field.contains(z, margin) or field.in_obstacle(z, shrink=0.15):
+            return None
+        if envelope_ratio(calib.floor, p, d.xyxy, z) > MAX_ENVELOPE_RATIO:
+            return None
+        return z, R
     return measure

@@ -30,14 +30,18 @@ def identity_metrics(tracks: pd.DataFrame, gt: pd.DataFrame, iou_min: float = 0.
     acc = mm.MOTAccumulator(auto_id=False)
     hyp = tracks[tracks["box_x1"].notna()]
     hyp_by_frame = {f: g for f, g in hyp.groupby("frame")}
+    processed = np.array(sorted(tracks["frame"].unique()))
     for i, (frame, g) in enumerate(gt.groupby("frame")):
-        h = hyp_by_frame.get(frame)
-        gt_ids = [str(int(t)) for t in g["team"]]
+        # GT may be marked on a frame the run skipped (process_fps < native): use the nearest one.
+        j = int(np.abs(processed - frame).argmin()) if len(processed) else 0
+        near = int(processed[j]) if len(processed) and abs(processed[j] - frame) <= 2 else frame
+        h = hyp_by_frame.get(near)
+        gt_ids = [int(t) for t in g["team"]]                    # motmetrics needs numeric ids
         gt_boxes = g[["x1", "y1", "x2", "y2"]].to_numpy(float)
         if h is None:
             acc.update(gt_ids, [], np.empty((len(gt_ids), 0)), frameid=i)
             continue
-        hyp_ids = [str(int(t)) if pd.notna(t) else f"track{k}" for t, k in zip(h["team"], h["track_id"])]
+        hyp_ids = [int(t) if pd.notna(t) else -1 - int(k) for t, k in zip(h["team"], h["track_id"])]   # undecided: -1-track
         hyp_boxes = h[["box_x1", "box_y1", "box_x2", "box_y2"]].to_numpy(float)
         dist = mm.distances.iou_matrix(_xywh(gt_boxes), _xywh(hyp_boxes), max_iou=1 - iou_min)
         acc.update(gt_ids, hyp_ids, dist, frameid=i)

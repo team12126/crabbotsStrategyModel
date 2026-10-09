@@ -243,6 +243,46 @@ def cmd_eval_detector(args) -> None:
     print(json.dumps(out, indent=2))
 
 
+def cmd_mine_temporal(args) -> None:
+    import numpy as np
+
+    from frctrack.calibration.reference import ReferenceCalibrator, load_references
+    from frctrack.detection.infer import Detector
+    from frctrack.detection.temporal import mine_video
+    from frctrack.detection.train_detector import detector_weights
+    from frctrack.detection.dataset import heldout_matches
+    from frctrack.harvest.download import kept_video
+
+    cfg = _setup(args)
+    det = Detector(detector_weights(cfg, args.detector), cfg.detection, augment=True)
+    held = heldout_matches(cfg.data)
+    for m in args.matches:
+        if m in held:
+            print(f"skip held-out {m}")
+            continue
+        from frctrack.detection.dataset import label_dir
+
+        if (label_dir(cfg.data, args.round) / m).exists():
+            print(f"skip {m}: already mined")
+            continue
+        season = _seasons(args)[int(m[:4])]
+        meta = json.loads((cfg.paths.runs / m / "run_meta.json").read_text())
+        refs = load_references(cfg.data, m.split("_")[0])
+        cal = ReferenceCalibrator(refs, cfg.calibration, season.overlay_masks) if refs else None
+
+        def usable(f, im, boxes, cal=cal):
+            if cal is None:
+                return [True] * len(boxes)
+            c = cal.update(im, False)
+            g = np.array([[(b[0] + b[2]) / 2, b[3]] for b in boxes])
+            return list(c.usable(g)) if c.valid else [False] * len(boxes)
+
+        clk = meta["clock"]
+        n = mine_video(Path(kept_video(cfg.data, m)), det, usable, args.round, cfg.data, m,
+                       clk["auto_start_s"], clk["teleop_start_s"] + clk["teleop_s"], masks=season.overlay_masks)
+        print(f"{m}: {n} frames")
+
+
 def cmd_clean_labels(args) -> None:
     from frctrack.detection.autolabel import clean_round
 
@@ -321,7 +361,7 @@ def cmd_train_ocr(args) -> None:
     out = cfg.data / "models" / "ocr" / args.name
     from frctrack.identity.inherit_labels import load_labels
 
-    crops = None if args.synth_only else load_labels(cfg.data / "labels" / "ocr")
+    crops = None if args.synth_only else load_labels(cfg.data / "labels" / "ocr", args.labels)
     init = cfg.data / "models" / "ocr" / args.init / "best.pt" if args.init else None
     print(train(out, cfg.data, crops, heldout_matches(cfg.data), epochs=args.epochs,
                 synth_samples=0 if init else args.synth_samples, synth_epochs=args.synth_epochs, init=init,
@@ -372,8 +412,22 @@ def cmd_train_roles(args) -> None:
         m = w.merge(g[["team", "t0", "role"]].rename(columns={"role": "label"}), on=["team", "t0"])
         feats.append(m)
     df = pd.concat(feats, ignore_index=True)
-    print(json.dumps(roles.train_v2(df, df["label"], df["match_key"], cfg.roles,
-                                    cfg.data / "models" / "roles" / args.name), indent=2))
+    out = {"v2": roles.train_v2(df, df["label"], df["match_key"], cfg.roles, cfg.data / "models" / "roles" / args.name)}
+    if args.irl:
+        # Optional Phase 10: max-entropy IRL reward weights as extra features; kept only if better.
+        from frctrack.analytics.irl import FEATURE_NAMES, window_rewards
+
+        parts = []
+        for match, g in df.groupby("match_key"):
+            tl = resample(pd.read_parquet(cfg.paths.runs / match / "tracks.parquet"), cfg.analytics.hz)
+            parts.append(window_rewards(tl, _field(args, int(match[:4])), g))
+        df = df.join(pd.concat(parts))
+        irl_cols = [f"irl_{n}" for n in FEATURE_NAMES]
+        out["v2_irl"] = roles.train_v2(df, df["label"], df["match_key"], cfg.roles,
+                                       cfg.data / "models" / "roles" / f"{args.name}_irl", extra=irl_cols)
+        out["irl_kept"] = out["v2_irl"]["macro_f1_v2_cv"] > out["v2"]["macro_f1_v2_cv"]
+    (cfg.data / "models" / "roles" / "comparison.json").write_text(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2))
 
 
 def cmd_validate_roles(args) -> None:
@@ -400,7 +454,14 @@ def cmd_run(args) -> None:
     from frctrack.identity.schedule import get_schedule
     from frctrack.run import run_match
 
+    from dataclasses import replace
+
     cfg = _setup(args)
+    if args.ocr or args.ocr_min_quality is not None:
+        ident = cfg.identity
+        ident = replace(ident, ocr_model=args.ocr or ident.ocr_model,
+                        ocr_min_quality=ident.ocr_min_quality if args.ocr_min_quality is None else args.ocr_min_quality)
+        cfg = replace(cfg, identity=ident)
     video = args.video or kept_video(cfg.data, args.match)
     if video is None or not Path(video).exists():
         raise SystemExit(f"video not found for {args.match}; pass --video")
@@ -504,6 +565,12 @@ def main(argv: list[str] | None = None) -> None:
     ed.add_argument("--rounds", nargs="+", default=["r0c"])
     ed.set_defaults(func=cmd_eval_detector)
 
+    mt = sub.add_parser("mine-temporal", help="pseudo-labels from detector tubes over full videos")
+    mt.add_argument("--round", required=True)
+    mt.add_argument("--detector", default="v1")
+    mt.add_argument("--matches", nargs="+", required=True)
+    mt.set_defaults(func=cmd_mine_temporal)
+
     cl = sub.add_parser("clean-labels", help="drop boxes that are static across a match (field structures)")
     cl.add_argument("--src", required=True)
     cl.add_argument("--dst", required=True)
@@ -525,6 +592,7 @@ def main(argv: list[str] | None = None) -> None:
     o.add_argument("--synth-samples", type=int, default=200_000)
     o.add_argument("--synth-epochs", type=int, default=8)
     o.add_argument("--workers", type=int, default=2)
+    o.add_argument("--labels", default="manual", choices=["manual", "matches"], help="label set under labels/ocr/")
     o.add_argument("--epochs", type=int, default=40)
     o.set_defaults(func=cmd_train_ocr)
 
@@ -554,6 +622,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--no-render", action="store_true")
     r.add_argument("--save-crops", action="store_true", help="save bumper crops for OCR training")
     r.add_argument("--detector", help="detector weights name (default: config detection.weights)")
+    r.add_argument("--ocr", help="OCR model name (default: config identity.ocr_model)")
+    r.add_argument("--ocr-min-quality", type=float, help="override identity.ocr_min_quality")
     r.set_defaults(func=cmd_run)
 
     an = sub.add_parser("analyze", help="field map, interactions and roles for a run directory")
@@ -567,6 +637,7 @@ def main(argv: list[str] | None = None) -> None:
 
     tr = sub.add_parser("train-roles", help="train roles v2 (LightGBM) on data/labels/roles.csv")
     tr.add_argument("--name", default="v2")
+    tr.add_argument("--irl", action="store_true", help="also train with IRL reward features (optional Phase 10)")
     tr.set_defaults(func=cmd_train_roles)
 
     vr = sub.add_parser("validate-roles", help="Spearman: alliance offensive time vs TBA teleop points over all runs")

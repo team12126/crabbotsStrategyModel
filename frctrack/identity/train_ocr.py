@@ -18,7 +18,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
-from frctrack.identity.ocr import BLANK, CRNN, H, W, candidate_loglik, encode, preprocess
+from frctrack.identity.ocr import BLANK, CRNN, H, W, band_crop, candidate_loglik, encode, preprocess
 
 log = logging.getLogger(__name__)
 
@@ -118,13 +118,15 @@ class CropDataset(Dataset):
     def __init__(self, rows: pd.DataFrame, data: Path, train: bool):
         self.paths = [data / p for p in rows["crop_path"]]
         self.teams = rows["team"].astype(int).tolist()
+        # Alliance from the candidate list: the team's own alliance (colour used to find the band).
+        self.alliances = [None] * len(self.paths)
         self.train = train
 
     def __len__(self):
         return len(self.paths)
 
     def __getitem__(self, i):
-        img = cv2.imread(str(self.paths[i]))
+        img = band_crop(cv2.imread(str(self.paths[i])), self.alliances[i])
         if self.train:
             img = augment(img, random.Random())
         return preprocess(img), self.teams[i]
@@ -137,10 +139,15 @@ def collate(batch):
         torch.tensor([b[1] for b in batch])
 
 
-def _epoch(net, loader, opt, device) -> float:
+def _epoch(net, loader, opt, device, synth_iter=None) -> float:
+    """One pass over `loader`; with `synth_iter`, every real batch is concatenated with a synthetic one
+    (keeps the reader general instead of memorising the training teams' bumper styles)."""
     net.train()
     tot, n = 0.0, 0
     for x, tgt, tlen, _ in loader:
+        if synth_iter is not None:
+            sx, stgt, stlen, _ = next(synth_iter)
+            x, tgt, tlen = torch.cat([x, sx]), torch.cat([tgt, stgt]), torch.cat([tlen, stlen])
         x = x.to(device, non_blocking=True)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             lp = net(x)
@@ -151,9 +158,14 @@ def _epoch(net, loader, opt, device) -> float:
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
         opt.step()
-        tot += float(loss) * x.shape[0]
+        tot += float(loss.detach()) * x.shape[0]
         n += x.shape[0]
     return tot / max(1, n)
+
+
+def _forever(loader):
+    while True:
+        yield from loader
 
 
 @torch.no_grad()
@@ -212,15 +224,20 @@ def train(out_dir: Path, data: Path | None = None, crops: pd.DataFrame | None = 
         keys = sorted(crops["match_key"].unique())
         val_keys = set(keys[::6]) if len(keys) >= 6 else set(keys[:1])
         tr, va = crops[~crops["match_key"].isin(val_keys)], crops[crops["match_key"].isin(val_keys)]
-        tl = DataLoader(CropDataset(tr, data, True), batch_size=min(batch, max(8, len(tr))), shuffle=True,
-                        num_workers=workers, collate_fn=collate, persistent_workers=workers > 0, drop_last=len(tr) > batch)
+        half = max(8, batch // 2)
+        tl = DataLoader(CropDataset(tr, data, True), batch_size=min(half, max(8, len(tr))), shuffle=True,
+                        num_workers=workers, collate_fn=collate, persistent_workers=workers > 0, drop_last=len(tr) > half)
         vl = DataLoader(CropDataset(va, data, False), batch_size=batch, collate_fn=collate)
+        synth_iter = _forever(DataLoader(SynthDataset(10 ** 7, seed=7), batch_size=half, shuffle=True,
+                                         num_workers=workers, collate_fn=collate, persistent_workers=workers > 0))
         sched_of = _schedule_lookup(crops)
-        opt = torch.optim.AdamW(net.parameters(), lr=5e-4, weight_decay=1e-4)
+        opt = torch.optim.AdamW(net.parameters(), lr=2e-4, weight_decay=1e-3)
         sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, epochs)
-        best = -1.0
+        best = constrained_accuracy(net, vl, device, sched_of)          # the starting model is a candidate
+        log.info("initial val constrained acc %.3f", best)
+        torch.save(net.state_dict(), out_dir / "best.pt")
         for ep in range(epochs):
-            loss = _epoch(net, tl, opt, device)
+            loss = _epoch(net, tl, opt, device, synth_iter)
             sched.step()
             acc = constrained_accuracy(net, vl, device, sched_of)
             log.info("real epoch %d loss %.3f val constrained acc %.3f", ep, loss, acc)

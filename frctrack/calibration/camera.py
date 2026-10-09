@@ -86,6 +86,10 @@ class FloorMap:
     def to_pixel(self, xy) -> np.ndarray:
         return apply(np.linalg.inv(self.M), self.cam.floor_to_pixel(xy))
 
+    def point_to_pixel(self, xyz) -> np.ndarray:
+        """3D field points (metres) -> frame pixels."""
+        return apply(np.linalg.inv(self.M), self.cam.project(np.asarray(xyz, float).reshape(-1, 3)))
+
     def measurement(self, pt_px: np.ndarray, sigma_px: float, floor_m: float = 0.05) -> tuple[np.ndarray, np.ndarray]:
         """Field position and covariance of a pixel observation with isotropic pixel noise
         (Jacobian by central differences)."""

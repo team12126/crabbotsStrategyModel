@@ -137,13 +137,14 @@ def v2_predict(feats: pd.DataFrame, cfg: RolesConfig, model_path: Path) -> pd.Se
 
 
 def train_v2(feats: pd.DataFrame, labels: pd.Series, groups: pd.Series, cfg: RolesConfig, out_dir: Path,
-             seed: int = 0) -> dict:
+             seed: int = 0, extra: list[str] | None = None) -> dict:
     """Train LightGBM (features + v1 scores) and compare with v1 by grouped (per match) cross-validation."""
     import lightgbm as lgb
     from sklearn.metrics import f1_score
     from sklearn.model_selection import GroupKFold
 
-    X = pd.concat([feats[FEATURES], v1_scores(feats, cfg)], axis=1).reset_index(drop=True)
+    cols = FEATURES + list(extra or [])
+    X = pd.concat([feats[cols], v1_scores(feats, cfg)], axis=1).reset_index(drop=True)
     y_names = labels.reset_index(drop=True)
     classes = [r for r in ROLES if r in set(y_names)]
     y = y_names.map({c: i for i, c in enumerate(classes)}).to_numpy()
@@ -163,7 +164,8 @@ def train_v2(feats: pd.DataFrame, labels: pd.Series, groups: pd.Series, cfg: Rol
     booster.save_model(str(out_dir / "model.txt"))
     (out_dir / "classes.json").write_text(json.dumps(classes))
     metrics = {"n_windows": int(len(y)), "n_matches": int(n_groups), "macro_f1_v1": float(f1_v1),
-               "macro_f1_v2_cv": float(f1_v2), "class_counts": y_names.value_counts().to_dict()}
+               "macro_f1_v2_cv": float(f1_v2), "class_counts": y_names.value_counts().to_dict(),
+               "features": cols}
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
     return metrics
 

@@ -42,6 +42,30 @@ def inherit(run_dir: Path, min_confidence: float = 0.99, min_sep_m: float = 1.5,
     return pd.DataFrame(rows, columns=["crop_path", "team", "match_key", "alliance_teams", "source"])
 
 
+def _iou4(a: np.ndarray, b: np.ndarray) -> float:
+    x1, y1, x2, y2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _static_boxes(tracks: pd.DataFrame, fps: float, every_s: float = 1.0, frac: float = 0.3) -> list[np.ndarray]:
+    """Pixel boxes that recur (IoU > 0.6) in more than `frac` of the run's sampled frames: field
+    structures detected as robots under a fixed camera."""
+    m = tracks[tracks["box_x1"].notna()]
+    frames = sorted(m["frame"].unique())[::max(1, int(round(every_s * fps)))]
+    boxes = [m[m["frame"] == f][["box_x1", "box_y1", "box_x2", "box_y2"]].to_numpy() for f in frames]
+    out = []
+    for i, bs in enumerate(boxes):
+        for b in bs:
+            if any(_iou4(b, o) > 0.6 for o in out):
+                continue
+            hits = sum(any(_iou4(b, o) > 0.6 for o in other) for other in boxes)
+            if hits > frac * len(boxes):
+                out.append(b)
+    return out
+
+
 def write_match_labels(labels_dir: Path, new: pd.DataFrame, match_key: str) -> None:
     """One file per match (labels/ocr/matches/<match_key>.parquet), so jobs never race on a table."""
     d = labels_dir / "matches"
@@ -49,8 +73,9 @@ def write_match_labels(labels_dir: Path, new: pd.DataFrame, match_key: str) -> N
     new.to_parquet(d / f"{match_key}.parquet", index=False)
 
 
-def load_labels(labels_dir: Path) -> pd.DataFrame:
-    files = sorted((labels_dir / "matches").glob("*.parquet"))
+def load_labels(labels_dir: Path, subdir: str = "matches") -> pd.DataFrame:
+    """OCR crop labels: `matches/` (bootstrapped per run) or `manual/` (hand-verified per tracklet)."""
+    files = sorted((labels_dir / subdir).glob("*.parquet"))
     cols = ["crop_path", "team", "match_key", "alliance_teams", "source"]
     return pd.concat([pd.read_parquet(f) for f in files], ignore_index=True) if files else pd.DataFrame(columns=cols)
 
@@ -107,9 +132,13 @@ def bootstrap_labels(run_dir: Path, data: Path, reader, ocr=None, min_crops: int
     spread = tracks.groupby("tracklet").agg(sx=("x_m", "std"), sy=("y_m", "std"), t0=("video_t_s", "min"),
                                             t1=("video_t_s", "max"))
     static = set(spread[(spread.t1 - spread.t0 > 8) & (np.hypot(spread.sx, spread.sy) < 0.15)].index)
-    tracks = tracks[["frame", "track_id", "alliance", "tracklet"]]
+    static_px = _static_boxes(tracks, meta["fps"])
+    tracks = tracks[["frame", "track_id", "alliance", "tracklet", "box_x1", "box_y1", "box_x2", "box_y2"]]
     crops = crops.merge(tracks, on=["frame", "track_id"], how="left")
     crops = crops[~crops["tracklet"].isin(static)].reset_index(drop=True)
+    is_static = [any(_iou4(np.array([r.box_x1, r.box_y1, r.box_x2, r.box_y2]), b) > 0.6 for b in static_px)
+                 for r in crops.itertuples()]
+    crops = crops[~np.array(is_static, bool)].reset_index(drop=True)
     sched = meta["schedule"]
     votes, logps = [], []
     for c in crops.itertuples():

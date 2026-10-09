@@ -43,11 +43,32 @@ def read_labels(path: Path) -> list[tuple[int, float, float, float, float]]:
 
 
 def collect(data: Path, rounds: list[str]) -> dict[tuple[str, int], Path]:
-    """(match_key, frame_idx) -> label file; later rounds override earlier ones."""
+    """(match_key, frame_idx) -> label file for rounds on harvested frames; later rounds override
+    earlier ones. Rounds with a `<round>_images/` sibling (hand labels on video frames) are skipped."""
     out: dict[tuple[str, int], Path] = {}
     for r in rounds:
+        if image_dir(data, r).exists():
+            continue
         for f in label_dir(data, r).glob("*/*.txt"):
             out[(f.parent.name, int(f.stem))] = f
+    return out
+
+
+def image_dir(data: Path, round_name: str) -> Path:
+    """Rounds labelled on full-video frames keep their images here (not in the harvest frames)."""
+    return data / "labels" / "detect" / f"{round_name}_images"
+
+
+def collect_video_rounds(data: Path, rounds: list[str]) -> list[tuple[str, int, Path, Path]]:
+    """(match_key, video_frame, label file, image) for rounds labelled on full-video frames."""
+    out = []
+    for r in rounds:
+        imgs = image_dir(data, r)
+        if imgs.exists():
+            for f in sorted(label_dir(data, r).glob("*/*.txt")):
+                img = imgs / f.parent.name / f"{f.stem}.jpg"
+                if img.exists():
+                    out.append((f.parent.name, int(f.stem), f, img))
     return out
 
 
@@ -65,6 +86,10 @@ def _link(src: Path, dst: Path) -> None:
 
 def build_dataset(data: Path, manifest, rounds: list[str], name: str, single_class: bool = False,
                   val_frac: float = 0.15, heldout_only: bool = False) -> Path:
+    """`rounds` entries may carry a repeat factor, e.g. "hand*8": that round's training frames are
+    linked 8 times (oversampling scarce, high-quality labels)."""
+    reps = {r.split("*")[0]: int(r.split("*")[1]) if "*" in r else 1 for r in rounds}
+    rounds = list(reps)
     """Materialize `data/datasets/<name>/` and return its data.yaml. `single_class` maps both robot
     classes to `robot` and drops bumpers (detector pretraining). Held-out matches are excluded, or
     with `heldout_only` are the only ones used (all in the val split: the fixed test set)."""
@@ -74,18 +99,21 @@ def build_dataset(data: Path, manifest, rounds: list[str], name: str, single_cla
     paths = {(r["match_key"], r["frame_idx"]): data / r["path"] for r in manifest.query(
         "SELECT match_key, frame_idx, path FROM frames")}
     n = {"train": 0, "val": 0}
-    for (mk, idx), lab in sorted(collect(data, rounds).items()):
-        img = paths.get((mk, idx))
+    items = [(mk, idx, lab, paths.get((mk, idx)), "f") for (mk, idx), lab in sorted(collect(data, rounds).items())]
+    items += [(mk, idx, lab, img, "v") for mk, idx, lab, img in collect_video_rounds(data, rounds)]
+    for mk, idx, lab, img, kind in items:
         if (mk in held) != heldout_only or img is None or not img.exists():
             continue
         split = "val" if heldout_only or _is_val(mk, val_frac) else "train"
         boxes = read_labels(lab)
         if single_class:
             boxes = [(0, *b[1:]) for b in boxes if b[0] in ROBOT_CLASSES]
-        stem = f"{mk}_{idx:06d}"
-        _link(img, root / "images" / split / f"{stem}.jpg")
-        write_labels(root / "labels" / split / f"{stem}.txt", boxes)
-        n[split] += 1
+        rnd = lab.parent.parent.name
+        for k in range(reps.get(rnd, 1) if split == "train" else 1):
+            stem = f"{mk}_{kind}{idx:06d}" + (f"_r{k}" if k else "")
+            _link(img, root / "images" / split / f"{stem}.jpg")
+            write_labels(root / "labels" / split / f"{stem}.txt", boxes)
+            n[split] += 1
     if (not n["train"] and not heldout_only) or not n["val"]:
         raise RuntimeError(f"dataset {name} has an empty split: {n}")
     yaml_path = root / "data.yaml"

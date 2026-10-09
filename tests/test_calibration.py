@@ -96,3 +96,19 @@ def test_obstacles(field):
     assert field.in_obstacle(np.array([4.6, 4.03]), shrink=0.15)        # blue hub centre
     assert not field.in_obstacle(np.array([3.9, 4.03]), shrink=0.15)    # just outside
     assert not field.in_obstacle(np.array([8.0, 4.0]))
+
+
+def test_envelope_ratio_separates_robots_from_tall_structures():
+    from frctrack.run import envelope_ratio
+
+    fm = FloorMap(look_at([8.0, -9.0, 5.0], [8.0, 4.0, 0.0]))
+    z = np.array([6.0, 3.0])
+    g = fm.to_pixel(z[None])[0]
+
+    def box_for(height, depth):
+        u = (z - fm.cam.position()[:2]) / np.linalg.norm(z - fm.cam.position()[:2])
+        top = min(fm.point_to_pixel([*(z + s * u), height])[0, 1] for s in np.linspace(0, depth, 5))
+        return np.array([g[0] - 30, top, g[0] + 30, g[1]])
+
+    assert envelope_ratio(fm, g, box_for(0.9, 0.9), z) < 1.0          # a typical robot
+    assert envelope_ratio(fm, g, box_for(3.0, 1.2), z) > 1.7          # a 3 m structure
