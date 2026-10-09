@@ -649,32 +649,52 @@ def cmd_eval_calibration(args) -> None:
     print(json.dumps({k: out[k] for k in ("overall", "events")}, indent=2))
 
 
-def cmd_replay3d(args) -> None:
-    """One 3D viewer (brAIn) with the given runs as selectable replays."""
-    import pandas as pd
+def _viewer_page(cfg, args, recordings=None, server=False) -> str:
+    from frctrack.output.viewer import field_models, page
 
-    from frctrack.output.replay3d import build_replay, write_viewer
+    fields = {y: _field(args, y) for y, sc in _seasons(args).items() if sc.field}
+    return page(field_models(fields, cfg.paths.brain), cfg.data / ".cache" / "web", recordings, server)
+
+
+def cmd_viewer(args) -> None:
+    """Standalone visualizer HTML; recordings are opened or dropped in (or embedded with --runs)."""
+    from frctrack.output import recording
 
     cfg = _setup(args)
-    if cfg.paths.brain is None:
-        raise SystemExit("set paths.brain in config.yaml to a brAIn checkout")
-    reps = []
+    recs = [recording.load(r / "analytics" / "recording.json") for r in map(Path, args.runs or [])
+            if (r / "analytics" / "recording.json").exists()]
+    out = Path(args.out)
+    out.write_text(_viewer_page(cfg, args, recs), encoding="utf-8")
+    print(f"{out} ({out.stat().st_size / 1e6:.1f} MB, {len(recs)} embedded recordings)")
+
+
+def cmd_serve(args) -> None:
+    from frctrack.output.viewer import serve
+
+    cfg = _setup(args)
+    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser)
+
+
+def cmd_recordings(args) -> None:
+    """(Re)write analytics/recording.json for runs from their existing outputs (no recomputation)."""
+    import pandas as pd
+
+    from frctrack.output import recording
+
+    cfg = _setup(args)
     for run in map(Path, args.runs):
-        if not (run / "tracks.parquet").exists():
+        meta_f = run / "run_meta.json"
+        if not (run / "tracks.parquet").exists() or json.loads(meta_f.read_text()).get("space") != "field":
             continue
-        meta = json.loads((run / "run_meta.json").read_text())
-        if meta.get("space") != "field":
-            continue
-        rep = run / "analytics" / "replay3d.json"
-        rep.parent.mkdir(exist_ok=True)
-        rep.write_text(json.dumps(build_replay(pd.read_parquet(run / "tracks.parquet"), meta, _field(args, int(run.name[:4])),
-                                               cfg.paths.brain, cfg.analytics.hz, _match_json(cfg, run.name)),
-                                  separators=(",", ":")))
-        reps.append(rep)
-    print(write_viewer(reps, Path(args.out), cfg.paths.brain), f"({len(reps)} matches)")
-
-
-_PENDING = ("pending", "failed", "downloading")
+        meta, a = json.loads(meta_f.read_text()), run / "analytics"
+        field = _field(args, int(run.name[:4]))
+        opt = lambda n: pd.read_csv(a / n) if (a / n).exists() else None  # noqa: E731
+        roles_df = opt("roles.csv")
+        rec = recording.build(pd.read_parquet(run / "tracks.parquet"), meta, field.length, field.width, cfg.analytics.hz,
+                              _match_json(cfg, run.name), opt("scores.csv"), opt("interactions.csv"),
+                              roles_df[["team", "t0", "t1", "role"]] if roles_df is not None else None)
+        a.mkdir(exist_ok=True)
+        print(recording.write(rec, a / "recording.json"))
 
 
 def cmd_download_list(args) -> None:
@@ -884,10 +904,17 @@ def main(argv: list[str] | None = None) -> None:
     mt.add_argument("--round", required=True)
     mt.add_argument("--per-match", type=int, default=40)
     mt.set_defaults(func=cmd_mine_tracks)
-    r3 = sub.add_parser("replay3d", help="3D viewer (brAIn) with several runs as selectable replays")
-    r3.add_argument("--runs", nargs="+", required=True)
-    r3.add_argument("--out", required=True)
-    r3.set_defaults(func=cmd_replay3d)
+    vw = sub.add_parser("viewer", help="standalone match visualizer HTML (drop recording.json files in)")
+    vw.add_argument("--out", default="viewer.html")
+    vw.add_argument("--runs", nargs="*", help="embed these runs' recordings")
+    vw.set_defaults(func=cmd_viewer)
+    sv = sub.add_parser("serve", help="visualizer on localhost listing every run's recording")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--no-browser", action="store_true")
+    sv.set_defaults(func=cmd_serve)
+    rc = sub.add_parser("recordings", help="write analytics/recording.json for runs from their outputs")
+    rc.add_argument("--runs", nargs="+", required=True)
+    rc.set_defaults(func=cmd_recordings)
     dl = sub.add_parser("download-list", help="videos still to harvest (CSV + URL list) for downloading elsewhere")
     dl.add_argument("--out", default="Y:/crabbotsAI/frctrack_data/download_list")
     dl.set_defaults(func=cmd_download_list)
