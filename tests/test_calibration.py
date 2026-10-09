@@ -112,3 +112,17 @@ def test_envelope_ratio_separates_robots_from_tall_structures():
 
     assert envelope_ratio(fm, g, box_for(0.9, 0.9), z) < 1.0          # a typical robot
     assert envelope_ratio(fm, g, box_for(3.0, 1.2), z) > 1.7          # a 3 m structure
+
+
+def test_leave_one_out_error_is_small_for_a_consistent_reference(field):
+    from frctrack.calibration.reference import Reference
+    from frctrack.eval.calibration import loo_errors, summarize
+
+    true = look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0], f=1050)
+    P3 = field.points3d
+    names = [f"tag{t}_{c}" for t in (5, 8, 18, 27, 17, 6) for c in ("bl", "br", "tr", "tl")]
+    pts = {n: true.project(P3[n][None])[0].tolist() for n in names}
+    reg = np.array([[0, 0], [1280, 0], [1280, 720], [0, 720]], float)
+    rows = loo_errors(Reference("synthetic", np.zeros((720, 1280, 3), np.uint8), true, 0.0, reg, pts, {}), P3)
+    assert len(rows) == 6
+    assert summarize(rows)["p90_m"] < 0.02
