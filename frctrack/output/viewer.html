@@ -337,8 +337,11 @@ function showTeam(team) {
   const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.LinearFilter;
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(nx * c, ny * c), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
   plane.position.set(nx * c / 2, ny * c / 2, 0.015); g.add(plane);
+  const RC = [0xffb627, 0x3fd0c9, 0xc297ff, 0xff7ab6, 0x9be564];          // one colour per auto routine
+  const routineOf = xy => { const rs = t.auto_routines || []; let best = 0, bd = 1e9;
+    rs.forEach((r, i) => { const d = Math.hypot(r.path[0][0] - xy[0][0], r.path[0][1] - xy[0][1]) + Math.hypot(r.path.at(-1)[0] - xy.at(-1)[0], r.path.at(-1)[1] - xy.at(-1)[1]); if (d < bd) { bd = d; best = i; } }); return best; };
   for (const p of t.auto_paths) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p.xy.map(([x, y]) => new THREE.Vector3(x, y, 0.05))),
-    new THREE.LineBasicMaterial({ color: 0xffb627 })));
+    new THREE.LineBasicMaterial({ color: RC[routineOf(p.xy) % RC.length] })));
   scene.add(g); teamOverlay = g; renderPanel();
 }
 
@@ -374,6 +377,7 @@ function renderPanel() {
         <tr><td class="muted">cycle time</td><td style="text-align:right">${val(sel.cycle_s, " s")}</td></tr>
         <tr><td class="muted">… free / defended</td><td style="text-align:right">${val(sel.cycle_s_free, " s")} / ${val(sel.cycle_s_defended, " s")}</td></tr>
         <tr><td class="muted">contacts / match</td><td style="text-align:right">${val(sel.contacts_per_match)}</td></tr>
+        <tr><td class="muted">auto routines</td><td style="text-align:right">${(sel.auto_routines || []).map(r => pct(r.share)).join(" · ") || "–"}</td></tr>
         ${Object.entries(sel.roles).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td class="muted">${k}</td><td style="text-align:right">${pct(v)}</td></tr>`).join("")}
       </table><p class="muted mono" style="margin:6px 0 0">${sel.matches.join(" · ")}</p></div>` : "";
     el.innerHTML = card + `<p class="muted">${list.length} teams in ${R.field.season}. Click one to show where it drives (heatmap, its own alliance wall on the left) and its auto paths.</p>`

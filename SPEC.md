@@ -189,7 +189,8 @@ coverage).
 **Scouting** (`analytics/scouting.py`): each live-score increase is credited (equal split) to the alliance's
 robots inside their scoring zone in the 2 s before it (`analytics/scoring.csv`, an estimate: robots are
 not observed scoring; opponent fouls also raise a score). `frctrack profiles` aggregates all runs per
-team (`data/profiles.json`): matches, time tracked, occupancy grid (0.5 m, mirrored so the team's
+team (`data/profiles.json`): matches, time tracked, auto routines (auto paths grouped when their resampled
+points are within 1 m on average), occupancy grid (0.5 m, mirrored so the team's
 alliance wall is at x = 0), auto paths, role shares, contacts, estimated points per match, teleop
 cycles (scoring zone -> source zone -> scoring zone: count, median time, and with / without an opponent
 within 1.5 m for >= 1 s, i.e. the defense effect). The

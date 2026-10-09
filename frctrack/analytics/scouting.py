@@ -6,7 +6,7 @@ robot there stay unattributed (also fouls by the opponent, which add to this sco
 overlay score is per alliance, robots are not observed scoring.
 
 Profiles (all runs): per team, matches, field occupancy (0.5 m cells, mirrored so the team's own alliance
-wall is at x = 0), autonomous paths (mirrored), role shares, contacts, estimated points, and teleop scoring
+wall is at x = 0), autonomous paths (mirrored) and routines (similar paths grouped), role shares, contacts, estimated points, and teleop scoring
 cycles (scoring zone -> source zone -> scoring zone): count, median duration, and median duration with and
 without an opponent close by (defense effect).
 """
@@ -94,6 +94,29 @@ def cycles(tl: Timeline, k: int, field: Field, min_s: float = 1.0, defend_m: flo
     return out
 
 
+def auto_routines(paths: list[list[list[float]]], radius_m: float = 1.0, n: int = 12) -> list[dict]:
+    """Group autonomous paths into routines: paths resampled to `n` points along their length; a path joins
+    the first routine whose representative is within `radius_m` (mean point distance). Largest first."""
+    def resample(xy):
+        xy = np.asarray(xy, float)
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+        if d[-1] < 1e-6:
+            return np.repeat(xy[:1], n, axis=0)
+        s = np.linspace(0, d[-1], n)
+        return np.stack([np.interp(s, d, xy[:, 0]), np.interp(s, d, xy[:, 1])], axis=1)
+    groups: list[list[np.ndarray]] = []
+    for xy in map(resample, paths):
+        for g in groups:
+            if np.linalg.norm(g[0] - xy, axis=1).mean() <= radius_m:
+                g.append(xy)
+                break
+        else:
+            groups.append([xy])
+    groups.sort(key=len, reverse=True)
+    return [{"count": len(g), "share": round(len(g) / len(paths), 2), "path": np.round(np.mean(g, axis=0), 2).tolist()}
+            for g in groups]
+
+
 def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0) -> dict:
     teams: dict[int, dict] = {}
     for run in runs:
@@ -151,6 +174,7 @@ def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0)
         cyc = pr.pop("cycles")
         free = [d for d, dfd in cyc if not dfd]
         held = [d for d, dfd in cyc if dfd]
+        pr["auto_routines"] = auto_routines([a["xy"] for a in pr["auto_paths"]]) if pr["auto_paths"] else []
         pr["cycles_per_match"] = round(len(cyc) / len(pr["matches"]), 1)
         pr["cycle_s"] = round(float(np.median([d for d, _ in cyc])), 1) if cyc else None
         pr["cycle_s_free"] = round(float(np.median(free)), 1) if free else None

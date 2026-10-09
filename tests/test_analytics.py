@@ -164,3 +164,12 @@ def test_cycles_and_defense():
     c = cycles(tl, 0, field)
     assert len(c) == 2 and all(abs(x["duration"] - 5.0) < 0.2 for x in c)
     assert [x["defended"] for x in c] == [False, True]
+
+
+def test_auto_routines_group_similar_paths():
+    from frctrack.analytics.scouting import auto_routines
+
+    a = [[1.0, 1.0], [3.0, 1.0], [5.0, 1.5]]
+    b = [[1.0, 6.0], [3.0, 6.5], [5.0, 7.0]]
+    r = auto_routines([a, [[1.1, 1.1], [3.0, 1.2], [5.1, 1.4]], b, a])
+    assert [x["count"] for x in r] == [3, 1] and r[0]["share"] == 0.75 and len(r[0]["path"]) == 12
