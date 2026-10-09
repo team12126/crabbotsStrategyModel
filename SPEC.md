@@ -269,6 +269,9 @@ Current results (2026-10-09; held-out = `splits/heldout.yaml`, never trained on)
 | OCR v3 | val top-1 0.877 (1.000 at quality ≥ 0.2, 27% of reads); gold crops 0.709 |
 | Identity (held-out) | 93.1% of 306 hand-labelled robot boxes (7 matches) shown with the correct team; synthetic suite 0 swaps / 200 scenarios |
 | Roles | 251 labelled windows / 17 matches, grouped CV macro-F1: v1 0.486, v2 0.646, v2 + IRL 0.691 (IRL kept) |
+| Live score | overlay read at 2 Hz; 2026ksla final 143–95 read vs TBA 145–96 (TBA adds post-match adjustments) |
+| Scoring attribution | 2026ksla: 89% of score increases credited to robots in their scoring zone |
+| Tracker settings | static window 30 s (93.5% vs 93.1% at 10 s); visual following off (85% vs 96%); TTA, conf 0.05, tiles: more boxes, more false ones, identity worse |
 
 Unit + synthetic tests: TBA parsing/manifest/resume/budget, config, match clock, calibration (camera
 fit, tags, floor map), Kalman/gating/cascade/coasting, locker, tracklets, analytics, 200-scenario
