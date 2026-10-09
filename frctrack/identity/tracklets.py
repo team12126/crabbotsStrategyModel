@@ -76,17 +76,22 @@ def build_tracklets(log: TrackLog, cfg: IdentityConfig, fps: float, coast_split_
         mates = [j for j in range(6) if j != tid and (j < 3) == (tid < 3)]
         long_coast = _long_coasts(log.born[:, tid] & ~log.matched[:, tid], max(1, int(coast_split_s * fps)))
         jumped = log.jumped[:, tid] if log.jumped is not None else np.zeros(log.n_frames, bool)
+        # `reacquired` is set on a re-acquisition frame and on every frame a track is released (it then
+        # coasts until re-acquired): the robot may change where a release starts and where it ends.
+        rq = log.reacquired[:, tid]
+        before, before2 = np.r_[False, rq[:-1]], np.r_[False, False, rq[:-2]]
+        reacq = (rq & ~before) | (~rq & before & before2)
         cur, last_idx = None, None
         in_prox = in_coast = False
         for r in range(log.n_frames):
             if not log.born[r, tid]:
                 continue
             near = any(log.born[r, j] and np.linalg.norm(log.pos[r, tid] - log.pos[r, j]) < prox for j in mates)
-            split = cur is None or bool(log.reacquired[r, tid]) or near != in_prox or bool(long_coast[r]) != in_coast                 or bool(jumped[r])
+            split = cur is None or bool(reacq[r]) or near != in_prox or bool(long_coast[r]) != in_coast or bool(jumped[r])
             bonus = 0.0
             if cur is not None and split:
                 # Prior log-odds that the robot did NOT change at this boundary.
-                if log.reacquired[r, tid]:
+                if reacq[r]:
                     bonus = cfg.continuity_reacquire
                 elif near != in_prox or jumped[r]:
                     bonus = cfg.continuity_contact
