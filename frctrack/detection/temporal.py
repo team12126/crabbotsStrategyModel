@@ -152,7 +152,7 @@ def mine_confirmed(run_dir: Path, video: Path, regions: dict[str, np.ndarray], o
     m = t[t["box_x1"].notna()]
     ok = []
     for f, g in m.groupby("frame"):
-        if len(g) != 6 or g["box_conf"].min() < min_conf:
+        if len(g) != 6 or ("box_conf" in g and g["box_conf"].min() < min_conf):
             continue
         B = g[["box_x1", "box_y1", "box_x2", "box_y2"]].to_numpy()
         if all(_iou(B[i], B[j]) <= max_overlap for i in range(6) for j in range(i + 1, 6)):
