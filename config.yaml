@@ -64,6 +64,7 @@ detection:
   conf_low: 0.1
   conf_high: 0.5
   alliance_min_p: 0.8
+  tta: false                         # test-time augmentation (flips/scales) in `run`: higher recall, ~2x slower
   epochs_pretrain: 60
   epochs_finetune: 100
   batch: 8

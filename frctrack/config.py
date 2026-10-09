@@ -146,6 +146,7 @@ class DetectionConfig:
     batch: int = 8
     workers: int = 4
     val_frac: float = 0.15
+    tta: bool = False                  # test-time augmentation in `run` (higher recall, slower)
 
 
 @dataclass(frozen=True)

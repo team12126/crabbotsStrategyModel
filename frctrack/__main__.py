@@ -500,6 +500,9 @@ def cmd_run(args) -> None:
         ident = replace(ident, ocr_model=args.ocr or ident.ocr_model,
                         ocr_min_quality=ident.ocr_min_quality if args.ocr_min_quality is None else args.ocr_min_quality)
         cfg = replace(cfg, identity=ident)
+    if args.tta:
+        cfg = replace(cfg, detection=replace(cfg.detection, tta=True))
+    runs = args.out or cfg.paths.runs
     video = args.video or kept_video(cfg.data, args.match)
     if video is None or not Path(video).exists():
         raise SystemExit(f"video not found for {args.match}; pass --video")
@@ -507,15 +510,15 @@ def cmd_run(args) -> None:
     season = _seasons(args)[year]
     field = _field(args, year) if season.field else None
     schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _tba(cfg))
-    meta = run_match(cfg, season, field, schedule, Path(video), cfg.paths.runs / args.match,
+    meta = run_match(cfg, season, field, schedule, Path(video), runs / args.match,
                      args.match_start_s, render=not args.no_render, save_crops=args.save_crops,
                      detector_name=args.detector)
-    meta["eval"] = evaluate_run(cfg, args, cfg.paths.runs / args.match)
+    meta["eval"] = evaluate_run(cfg, args, runs / args.match)
     if field is not None and meta["space"] == "field":
         from frctrack.analytics.report import analyze
 
-        meta["analytics"] = analyze(cfg, field, cfg.paths.runs / args.match, render_mp4=not args.no_render)
-    (cfg.paths.runs / args.match / "run_meta.json").write_text(json.dumps(meta, indent=2))
+        meta["analytics"] = analyze(cfg, field, runs / args.match, render_mp4=not args.no_render)
+    (runs / args.match / "run_meta.json").write_text(json.dumps(meta, indent=2))
     print(json.dumps(meta, indent=2))
 
 
@@ -715,6 +718,8 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--detector", help="detector weights name (default: config detection.weights)")
     r.add_argument("--ocr", help="OCR model name (default: config identity.ocr_model)")
     r.add_argument("--ocr-min-quality", type=float, help="override identity.ocr_min_quality")
+    r.add_argument("--tta", action="store_true", help="test-time augmentation for detection (overrides config)")
+    r.add_argument("--out", type=Path, help="runs root for this run (default: config paths.runs), e.g. for experiments")
     r.set_defaults(func=cmd_run)
 
     an = sub.add_parser("analyze", help="field map, interactions and roles for a run directory")

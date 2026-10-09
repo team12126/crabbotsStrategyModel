@@ -94,7 +94,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     cuts = CutDetector(cfg.ingest.cut_threshold)
     static = StaticFilter()
     det_w = detector_weights(cfg, detector_name)
-    detector = Detector(det_w, cfg.detection)
+    detector = Detector(det_w, cfg.detection, augment=cfg.detection.tta)
     ocr_w = cfg.data / "models" / "ocr" / cfg.identity.ocr_model / "best.pt"
     ocr = OcrModel(ocr_w) if ocr_w.exists() else None
     if ocr is None:
@@ -230,7 +230,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     meta = {"match_key": match_key, "video": str(video), "space": space, "clock": clock.__dict__, "frames": F,
             "fps": reader.out_fps, "calibrated_frac": round(calib_ok / F, 3) if calibrator else None,
             "schedule": {"red": list(schedule.red), "blue": list(schedule.blue)},
-            "ocr_model": str(ocr_w) if ocr else None, "detector": str(det_w),
+            "ocr_model": str(ocr_w) if ocr else None, "detector": str(det_w), "detector_tta": cfg.detection.tta,
             "n_reads": len(tl_reads), "n_tracklets": len(tracklets), "n_identity_events": len(locker.events),
             "git": _git_sha(), "seconds": round(time.time() - t_start, 1)}
     (out_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
