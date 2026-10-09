@@ -142,3 +142,17 @@ def test_no_reads_with_frequent_coasts_no_identity():
     assign(tls)
     team, _, _ = frame_identities(tls, n)
     assert (team[:, :3] == -1).all()
+
+
+def test_elimination_fills_the_remaining_team():
+    from frctrack.identity.tracklets import eliminate
+
+    team = np.array([[0, 1, -1, -1, -1, -1],     # red: 0, 1 shown -> slot 2 gets 2
+                     [0, -1, -1, 2, 0, -1],      # red: two undecided -> unchanged; blue: slot 5 gets 1
+                     [1, 1, -1, -1, -1, -1]])    # duplicate team shown -> unchanged
+    born = np.ones((3, 6), bool)
+    born[1, 5] = True
+    eliminate(team, born)
+    assert team[0].tolist() == [0, 1, 2, -1, -1, -1]
+    assert team[1].tolist() == [0, -1, -1, 2, 0, 1]
+    assert team[2].tolist() == [1, 1, -1, -1, -1, -1]

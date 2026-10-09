@@ -106,6 +106,7 @@ identity:
   evidence_split_logodds: 9.0        # offline: split a tracklet where its reads switch team by this much
   evidence_split_min_reads: 4        # ... with at least this many reads on each side
   evidence_split_continuity: 0.0     # prior across such a split
+  fill_by_elimination: true          # 3 slots, 3 robots: an undecided track whose partners show two teams gets the third
 
 analytics:
   hz: 10                             # tracks are resampled to this rate for analytics and the field map

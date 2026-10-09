@@ -206,6 +206,7 @@ class IdentityConfig:
     evidence_split_logodds: float = 9.0   # offline: split a tracklet where its reads switch team by this much
     evidence_split_min_reads: int = 4
     evidence_split_continuity: float = 0.0
+    fill_by_elimination: bool = True
 
 
 @dataclass(frozen=True)

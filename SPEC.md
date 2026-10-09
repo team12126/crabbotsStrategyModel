@@ -132,11 +132,13 @@ Offline RTS smoothing of positions.
   contradicted team is swapped with / taken from the partner that holds it (if the partner reads
   back or has gone silent), post-contact kept-vs-swapped test.
 * Final identities (`tracklets.py`): tracks are split where the robot may have changed (proximity
-  episodes, re-acquisition, coasts ≥0.3 s, innovation jumps, evidence change points) and an exact
-  MILP per alliance assigns each tracklet a team or "unassigned" (cost per matched frame), maximising
-  read evidence + continuity bonuses, concurrent tracklets distinct. Unassigned coasts inherit a
-  neighbouring team when free and not contradicted. Offline, so a robot shows its correct number
-  from the start of each tracklet. `is_locked` = posterior ≥ lock_p from ≥ lock_min_reads reads.
+  episodes, start/end of a release or re-acquisition, coasts ≥0.3 s, innovation jumps, evidence
+  change points) and an exact MILP per alliance assigns each tracklet a team or "unassigned" (cost
+  per matched frame), maximising read evidence + continuity bonuses, concurrent tracklets distinct.
+  Unassigned coasts inherit a neighbouring team when free and not contradicted; then per frame, an
+  undecided track whose two alliance partners show the other two teams gets the third (3 slots, 3
+  robots). Offline, so a robot shows its correct number from the start of each tracklet.
+  `is_locked` = posterior ≥ lock_p from ≥ lock_min_reads reads.
 
 **Outputs** (`runs/<match>/`): `tracks.parquet` (+ render/debug columns) and `tracks.csv`
 (`frame, video_t_s, match_time_s, track_id, team, alliance, x_m, y_m, vx, vy, identity_confidence,

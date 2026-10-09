@@ -12,6 +12,8 @@ decided per tracklet with all of its reads, before and after:
   tracklets having distinct teams (scipy milp). Leaving a tracklet unassigned costs per matched
   frame, so only coast-only (or duplicate) pieces stay unassigned;
 * unassigned pieces then inherit the neighbouring team of their track when no other track shows it.
+* finally, per frame, an undecided track whose two alliance partners show the other two teams gets
+  the remaining one (each alliance has exactly 3 slots for its 3 robots).
 """
 from __future__ import annotations
 
@@ -284,11 +286,28 @@ def frame_identities(tracklets: list[Tracklet], n_frames: int) -> tuple[np.ndarr
     return team, conf, locked
 
 
+def eliminate(team_idx: np.ndarray, born: np.ndarray) -> None:
+    """Per frame and alliance (3 slots for 3 robots): a born track without a team whose two alliance
+    partners show the other two teams gets the remaining team (in place)."""
+    for base in (0, 3):
+        t = team_idx[:, base:base + 3]
+        b = born[:, base:base + 3]
+        undecided = b & (t < 0)
+        rows = np.where(undecided.sum(axis=1) == 1)[0]
+        for r in rows:
+            shown = t[r][t[r] >= 0]
+            if len(shown) == 2 and len(set(shown.tolist())) == 2:
+                k = int(np.argmax(undecided[r]))
+                t[r, k] = 3 - int(shown.sum())
+
+
 def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
     """Tracklets, (F, 6) team index, confidence, locked and tracklet id for a whole match."""
     tracklets = build_tracklets(log, cfg, fps)
     assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
     team_idx, conf, locked = frame_identities(tracklets, log.n_frames)
+    if cfg.fill_by_elimination:
+        eliminate(team_idx, log.born)
     tracklet_id = np.full((log.n_frames, 6), -1)
     for k, tl in enumerate(tracklets):
         tracklet_id[tl.f0:tl.f1 + 1, tl.tid] = k
