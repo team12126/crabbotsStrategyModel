@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 from pathlib import Path
@@ -296,7 +297,14 @@ def cmd_train_detector(args) -> None:
     from frctrack.harvest.manifest import Manifest
 
     cfg = _setup(args)
+    if args.base or args.batch:          # a different base checkpoint (e.g. yolo11m.pt) or batch size
+        cfg = dataclasses.replace(cfg, detection=dataclasses.replace(
+            cfg.detection, model=args.base or cfg.detection.model, batch=args.batch or cfg.detection.batch))
     init = cfg.data / "models" / "detector" / args.init / "best.pt" if args.init else None
+    if args.base and init is None:
+        from frctrack.detection.train_detector import weights_path
+
+        init = weights_path(cfg, cfg.detection.model)
     print(train(cfg, Manifest(cfg.manifest_path), args.stage, args.rounds, args.epochs, init, args.name))
 
 
@@ -402,25 +410,27 @@ def cmd_train_roles(args) -> None:
     import pandas as pd
 
     from frctrack.analytics import roles
-    from frctrack.analytics.interactions import resample
+    from frctrack.analytics.interactions import proximity_events, resample
 
     cfg = _setup(args)
     labels = pd.read_csv(cfg.data / "labels" / "roles.csv")
-    feats = []
+    # Labels name a team's window; identities can change when a match is re-run, so labelled matches
+    # are frozen at labelling time (labels/roles_runs/<match>/tracks.parquet). Features are recomputed.
+    snap = cfg.data / "labels" / "roles_runs"
+    feats, tls = [], {}
     for match, g in labels.groupby("match_key"):
-        w = pd.read_csv(cfg.paths.runs / match / "analytics" / "roles.csv")
-        m = w.merge(g[["team", "t0", "role"]].rename(columns={"role": "label"}), on=["team", "t0"])
-        feats.append(m)
+        tl = tls[match] = resample(pd.read_parquet(snap / match / "tracks.parquet"), cfg.analytics.hz)
+        w = roles.window_features(tl, _field(args, int(match[:4])),
+                                  proximity_events(tl, cfg.analytics, same_alliance=False), cfg.roles)
+        w["match_key"] = match
+        feats.append(w.merge(g[["team", "t0", "role"]].rename(columns={"role": "label"}), on=["team", "t0"]))
     df = pd.concat(feats, ignore_index=True)
     out = {"v2": roles.train_v2(df, df["label"], df["match_key"], cfg.roles, cfg.data / "models" / "roles" / args.name)}
     if args.irl:
         # Optional Phase 10: max-entropy IRL reward weights as extra features; kept only if better.
         from frctrack.analytics.irl import FEATURE_NAMES, window_rewards
 
-        parts = []
-        for match, g in df.groupby("match_key"):
-            tl = resample(pd.read_parquet(cfg.paths.runs / match / "tracks.parquet"), cfg.analytics.hz)
-            parts.append(window_rewards(tl, _field(args, int(match[:4])), g))
+        parts = [window_rewards(tls[match], _field(args, int(match[:4])), g) for match, g in df.groupby("match_key")]
         df = df.join(pd.concat(parts))
         irl_cols = [f"irl_{n}" for n in FEATURE_NAMES]
         out["v2_irl"] = roles.train_v2(df, df["label"], df["match_key"], cfg.roles,
@@ -583,6 +593,8 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--epochs", type=int)
     t.add_argument("--init", help="start from data/models/detector/<init>/best.pt")
     t.add_argument("--name", help="output name (default: the stage; inference loads 'finetune')")
+    t.add_argument("--base", help="base checkpoint instead of detection.model (e.g. yolo11m.pt); used when no --init")
+    t.add_argument("--batch", type=int, help="batch size instead of detection.batch")
     t.set_defaults(func=cmd_train_detector)
 
     o = sub.add_parser("train-ocr", help="train the bumper-number CRNN (synthetic pretrain + real crops)")

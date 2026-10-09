@@ -59,6 +59,7 @@ labels/ocr/matches/<match>.parquet  crop_path, team, match_key, alliance_teams, 
 labels/gt_tracks/<match>.csv     frame, team, x1, y1, x2, y2 (sparse identity ground truth)
 labels/ref_points/<match>.csv    frame, team, x_m, y_m
 labels/roles.csv                 match_key, team, t0, t1, role
+labels/roles_runs/<match>/       tracks.parquet frozen when the match was role-labelled (features recomputed)
 datasets/<name>/                 materialised YOLO datasets (hard links)
 crops/<year>/<match>/<run stamp>/<track>/<frame>.jpg   (per run; labels reference these paths)
 splits/heldout.yaml              frozen held-out matches (never trained on)
