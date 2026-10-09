@@ -192,6 +192,8 @@ Every command takes `--config PATH` and repeated `--set section.key=value` overr
 ```
 python -m frctrack harvest --years 2005-2026 [--pilot] [--crawl-only]   # bot-check aware (cool-downs)
 python -m frctrack survey
+python -m frctrack download-list [--out DIR]                       # pending videos: CSV + URL list
+python -m frctrack import-videos --dir DIR [--force]                # ingest videos downloaded elsewhere
 python -m frctrack keep --year Y --n N [--heldout] | --matches K...   # full videos
 python -m frctrack autolabel --round R --year Y [--detector NAME --base R0 --frames-from R0]
 python -m frctrack autolabel --round R --survey                    # survey frames of every season

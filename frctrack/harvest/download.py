@@ -174,31 +174,10 @@ class Harvester:
         video = None
         try:
             video, info = fetch_video(row["video_id"], self.tmp / key, self.cfg, row["video_offset_s"] or 0.0)
-            meta = probe(video)
-            fdir = frames_dir(self.cfg.data, year, ek, key)
-            shutil.rmtree(fdir, ignore_errors=True)
-            frames = extract_frames(video, fdir, self.cfg.harvest.sample_fps, self.cfg.harvest.jpeg_quality)
-            sharp = [sharpness(p) for p in frames]
-            t0 = max(0.0, (row["video_offset_s"] or 0.0) - 10) if (row["video_offset_s"] or 0) > 0 else 0.0
-            self.m.replace_frames(key, [(i, t0 + i / self.cfg.harvest.sample_fps, str(p.relative_to(self.cfg.data)), s)
-                                        for i, (p, s) in enumerate(zip(frames, sharp))])
-            nbytes = sum(p.stat().st_size for p in frames)
-            status = "frames_done"
-            if row["keep_video"] and self.cfg.harvest.keep_full_video.enabled:
-                dst = videos_dir(self.cfg.data, year, ek) / video.name
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(video), dst)
+            status, n, nbytes = ingest_video(self.cfg, self.m, row, video, (row["video_offset_s"] or 0) > 0)
+            if status == "kept":
                 video = None
-                nbytes += dst.stat().st_size
-                status = "kept"
-            med = median(sharp)
-            self.m.update_match(
-                key, download_status=status, frames_extracted=len(frames), bytes_on_disk=nbytes,
-                resolution_w=meta["width"], resolution_h=meta["height"], fps=meta["fps"],
-                duration_s=meta["duration"], sharpness=med,
-                quality_tier=tier_from_resolution(meta["height"], med, self.cfg.quality),
-                tier_source="resolution", last_error=None)
-            return MatchResult(key, status, len(frames), nbytes)
+            return MatchResult(key, status, n, nbytes)
         except Exception as e:  # noqa: BLE001 - any failure marks the match failed and moves on
             msg = str(e).splitlines()[0][:300] if str(e) else type(e).__name__
             log.warning("%s failed: %s", key, msg)
@@ -217,3 +196,37 @@ class Harvester:
                 video.unlink(missing_ok=True)
             with self._lock:
                 self._inflight -= est
+
+
+def ingest_video(cfg: Config, m: Manifest, row, video: Path, clipped: bool, keep_source: bool = False) -> tuple[str, int, int]:
+    """Frames (and, for keep_video matches, the full video) from a downloaded match video; updates the
+    manifest. `clipped`: the file starts 10 s before the match's video offset (yt-dlp range download);
+    otherwise frame times are the file's own. Returns (status, n_frames, bytes)."""
+    key, year, ek = row["match_key"], row["year"], row["event_key"]
+    meta = probe(video)
+    fdir = frames_dir(cfg.data, year, ek, key)
+    shutil.rmtree(fdir, ignore_errors=True)
+    off = row["video_offset_s"] or 0.0
+    t_from = None if clipped or off <= 0 else max(0.0, off - 10)
+    t_to = None if clipped or off <= 0 else off + CLIP_AFTER_OFFSET_S
+    frames = extract_frames(video, fdir, cfg.harvest.sample_fps, cfg.harvest.jpeg_quality, t_from, t_to)
+    sharp = [sharpness(p) for p in frames]
+    t0 = max(0.0, off - 10) if off > 0 else 0.0
+    m.replace_frames(key, [(i, t0 + i / cfg.harvest.sample_fps, str(p.relative_to(cfg.data)), s)
+                           for i, (p, s) in enumerate(zip(frames, sharp))])
+    nbytes = sum(p.stat().st_size for p in frames)
+    status = "frames_done"
+    if row["keep_video"] and cfg.harvest.keep_full_video.enabled:
+        dst = videos_dir(cfg.data, year, ek) / f"{key}{video.suffix}"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copy2 if keep_source else shutil.move)(str(video), dst)
+        nbytes += dst.stat().st_size
+        status = "kept"
+    med = median(sharp) if sharp else 0.0
+    m.update_match(
+        key, download_status=status, frames_extracted=len(frames), bytes_on_disk=nbytes,
+        resolution_w=meta["width"], resolution_h=meta["height"], fps=meta["fps"],
+        duration_s=meta["duration"], sharpness=med,
+        quality_tier=tier_from_resolution(meta["height"], med, cfg.quality),
+        tier_source="resolution", last_error=None)
+    return status, len(frames), nbytes

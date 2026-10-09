@@ -674,6 +674,76 @@ def cmd_replay3d(args) -> None:
     print(write_viewer(reps, Path(args.out), cfg.paths.brain), f"({len(reps)} matches)")
 
 
+_PENDING = ("pending", "failed", "downloading")
+
+
+def cmd_download_list(args) -> None:
+    """Videos still to harvest, for downloading elsewhere: CSV (match, URL, save-as name, start time) and a
+    plain URL list. Newest seasons first; permanently unavailable videos are left out."""
+    import csv
+
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    m = Manifest(cfg.manifest_path)
+    rows = m.query(f"SELECT match_key, year, event_key, video_id, video_offset_s, download_status, attempts, last_error "
+                   f"FROM matches WHERE selected=1 AND download_status IN ({','.join('?' * len(_PENDING))}) "
+                   f"ORDER BY year DESC, match_key", _PENDING)
+    rows = [r for r in rows if not (r["download_status"] == "failed" and r["attempts"] >= cfg.harvest.max_attempts)]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "download_list.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["match_key", "year", "event_key", "youtube_url", "save_as", "match_starts_at_s"])
+        for r in rows:
+            off = int(r["video_offset_s"] or 0)
+            url = f"https://www.youtube.com/watch?v={r['video_id']}" + (f"&t={off}s" if off else "")
+            w.writerow([r["match_key"], r["year"], r["event_key"], url, f"{r['match_key']}.mp4", off or ""])
+    (out / "urls.txt").write_text("\n".join(f"https://www.youtube.com/watch?v={r['video_id']}" for r in rows) + "\n")
+    print(f"{len(rows)} videos -> {out / 'download_list.csv'}, {out / 'urls.txt'}")
+
+
+def cmd_import_videos(args) -> None:
+    """Ingest match videos downloaded elsewhere. A file is matched by a match key or a YouTube video id
+    anywhere in its name (e.g. '2024casj_qm12.mp4', 'Qualification 12 [dQw4w9WgXcQ].mp4'). Frames are
+    extracted exactly as by the harvester; files of keep_video matches are copied into data/videos."""
+    import re
+
+    from frctrack.harvest.download import ingest_video
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    m = Manifest(cfg.manifest_path)
+    rows = m.query("SELECT * FROM matches WHERE selected=1")
+    by_key = {r["match_key"]: r for r in rows}
+    by_vid: dict[str, list] = {}
+    for r in rows:
+        if r["video_id"]:
+            by_vid.setdefault(r["video_id"], []).append(r)
+    done = skipped = 0
+    for f in sorted(Path(args.dir).rglob("*")):
+        if f.suffix.lower() not in (".mp4", ".mkv", ".webm", ".mov") or not f.is_file():
+            continue
+        hits = [by_key[k] for k in re.findall(r"\d{4}[a-z0-9]+_(?:qm|ef|qf|sf|f)\d+(?:m\d+)?", f.name.lower()) if k in by_key]
+        if not hits:
+            ids = {f.stem[i:i + 11] for i in range(max(0, len(f.stem) - 10))} & by_vid.keys()
+            hits = [r for v in ids for r in by_vid[v]]
+        if not hits:
+            print(f"? {f.name}: no match key or known video id in the name")
+            skipped += 1
+            continue
+        for r in hits:
+            if r["download_status"] in ("frames_done", "kept") and not args.force:
+                continue
+            try:
+                status, n, _ = ingest_video(cfg, m, r, f, clipped=False, keep_source=True)
+                print(f"{r['match_key']}: {status}, {n} frames")
+                done += 1
+            except Exception as e:  # noqa: BLE001 - report and continue with the next file
+                print(f"! {r['match_key']} ({f.name}): {e}")
+    print(f"imported {done}, unmatched files {skipped}")
+
+
 def cmd_eval(args) -> None:
     cfg = _setup(args)
     print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
@@ -818,6 +888,13 @@ def main(argv: list[str] | None = None) -> None:
     r3.add_argument("--runs", nargs="+", required=True)
     r3.add_argument("--out", required=True)
     r3.set_defaults(func=cmd_replay3d)
+    dl = sub.add_parser("download-list", help="videos still to harvest (CSV + URL list) for downloading elsewhere")
+    dl.add_argument("--out", default="Y:/crabbotsAI/frctrack_data/download_list")
+    dl.set_defaults(func=cmd_download_list)
+    iv = sub.add_parser("import-videos", help="ingest match videos downloaded elsewhere (named by match key or video id)")
+    iv.add_argument("--dir", required=True)
+    iv.add_argument("--force", action="store_true", help="re-extract matches that already have frames")
+    iv.set_defaults(func=cmd_import_videos)
     ra = sub.add_parser("reassign", help="re-solve final identities of a run from its tracklog.npz")
     ra.add_argument("--run", required=True)
     ra.set_defaults(func=cmd_reassign)
