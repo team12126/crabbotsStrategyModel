@@ -113,8 +113,9 @@ def page(models: dict, cache: Path, recordings: list[dict] | None = None, server
             .replace("__RECORDINGS__", dump(recordings or [])).replace("__SERVER__", "true" if server else "false"))
 
 
-def serve(html: str, runs: Path, port: int = 8765, open_browser: bool = True) -> None:
-    """http://localhost:port/ -> the viewer; api/recordings lists runs/<match>/analytics/recording.json."""
+def serve(html: str, runs: Path, port: int = 8765, open_browser: bool = True, profiles: Path | None = None) -> None:
+    """http://localhost:port/ -> the viewer; api/recordings lists runs/<match>/analytics/recording.json;
+    api/profiles serves the team profiles (frctrack profiles)."""
     import webbrowser
 
     body = html.encode("utf-8")
@@ -127,6 +128,11 @@ def serve(html: str, runs: Path, port: int = 8765, open_browser: bool = True) ->
                 recs = sorted(runs.glob("*/analytics/recording.json"))
                 self._send(json.dumps([{"key": r.parents[1].name, "url": f"rec/{r.parents[1].name}"} for r in recs]).encode(),
                            "application/json")
+            elif self.path.startswith("/api/profiles"):
+                if profiles is None or not profiles.exists():
+                    self.send_error(404)
+                    return
+                self._send(profiles.read_bytes(), "application/json")
             elif self.path.startswith("/rec/"):
                 f = runs / self.path[5:].split("?")[0] / "analytics" / "recording.json"
                 if f.parent.parent.parent != runs or not f.exists():

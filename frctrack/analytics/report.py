@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from frctrack.analytics import field_map, interactions, roles
+from frctrack.analytics import field_map, interactions, roles, scouting
 from frctrack.output import recording
 from frctrack.calibration.field import Field
 from frctrack.config import Config
@@ -48,9 +48,12 @@ def analyze(cfg: Config, field: Field, run_dir: Path, render_mp4: bool = True, m
         roles.timeline_png(feats, out / "roles_timeline.png", f"{match}: roles ({cfg.roles.model if model.exists() else 'v1'})")
     # One recording per match for the visualizer (frctrack serve / frctrack viewer).
     sc = run_dir / "scores.csv"
-    recording.write(recording.build(tracks, meta, field.length, field.width, a.hz, match_json,
-                                    pd.read_csv(sc) if sc.exists() else None, inter,
-                                    feats[["team", "t0", "t1", "role"]] if len(feats) else None),
+    scores = pd.read_csv(sc) if sc.exists() else None
+    scoring = scouting.attribute_scoring(tl, scores, field) if scores is not None else None
+    if scoring is not None:
+        scoring.assign(teams=scoring["teams"].map(lambda v: " ".join(map(str, v)))).to_csv(out / "scoring.csv", index=False)
+    recording.write(recording.build(tracks, meta, field.length, field.width, a.hz, match_json, scores, inter,
+                                    feats[["team", "t0", "t1", "role"]] if len(feats) else None, scoring),
                     out / "recording.json")
     if render_mp4:
         field_map.replay_mp4(tl, field, out / "field_map.mp4", a.trail_s, match)

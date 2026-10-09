@@ -672,13 +672,15 @@ def cmd_serve(args) -> None:
     from frctrack.output.viewer import serve
 
     cfg = _setup(args)
-    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser)
+    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser, cfg.data / "profiles.json")
 
 
 def cmd_recordings(args) -> None:
     """(Re)write analytics/recording.json for runs from their existing outputs (no recomputation)."""
     import pandas as pd
 
+    from frctrack.analytics import scouting
+    from frctrack.analytics.interactions import resample
     from frctrack.output import recording
 
     cfg = _setup(args)
@@ -690,10 +692,13 @@ def cmd_recordings(args) -> None:
         field = _field(args, int(run.name[:4]))
         opt = lambda n: pd.read_csv(a / n) if (a / n).exists() else None  # noqa: E731
         roles_df = opt("roles.csv")
-        rec = recording.build(pd.read_parquet(run / "tracks.parquet"), meta, field.length, field.width, cfg.analytics.hz,
-                              _match_json(cfg, run.name), pd.read_csv(run / "scores.csv") if (run / "scores.csv").exists() else None,
-                              opt("interactions.csv"),
-                              roles_df[["team", "t0", "t1", "role"]] if roles_df is not None else None)
+        tracks = pd.read_parquet(run / "tracks.parquet")
+        scores = pd.read_csv(run / "scores.csv") if (run / "scores.csv").exists() else None
+        scoring = (scouting.attribute_scoring(resample(tracks, cfg.analytics.hz), scores, field)
+                   if scores is not None and tracks["team"].notna().any() else None)
+        rec = recording.build(tracks, meta, field.length, field.width, cfg.analytics.hz, _match_json(cfg, run.name), scores,
+                              opt("interactions.csv"), roles_df[["team", "t0", "t1", "role"]] if roles_df is not None else None,
+                              scoring)
         a.mkdir(exist_ok=True)
         print(recording.write(rec, a / "recording.json"))
 
@@ -784,6 +789,112 @@ def cmd_scores(args) -> None:
         n = live_scores(cfg, _seasons(args)[int(run.name[:4])], Path(video),
                         MatchClock(c["auto_start_s"], c["teleop_start_s"], c["auto_s"], c["teleop_s"]), run, timer)
         print(f"{run.name}: {n} score changes")
+
+
+def _keypoint_fields(args) -> dict:
+    return {y: _field(args, y) for y, sc in _seasons(args).items() if sc.field}
+
+
+def cmd_keypoint_dataset(args) -> None:
+    """YOLO pose dataset of field keypoints from the calibrated events' kept videos."""
+    from frctrack.calibration.keypoints import build_dataset, keypoint_names
+    from frctrack.harvest.download import kept_video
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    fields = _keypoint_fields(args)
+    seasons = _seasons(args)
+    m = Manifest(cfg.manifest_path)
+    from frctrack.detection.dataset import heldout_matches
+
+    held_events = {k.split("_")[0] for k in heldout_matches(cfg.data)}      # test events: never trained on
+    events = {}
+    for d in sorted(p for p in (cfg.data / "calib").iterdir() if p.is_dir()):
+        year = int(d.name[:4])
+        if year not in fields or not any(d.glob("*.json")) or d.name in held_events:
+            continue
+        keys = [r["match_key"] for r in m.query("SELECT match_key FROM matches WHERE event_key=? AND download_status='kept'",
+                                               (d.name,))]
+        video = next((v for k in keys if (v := kept_video(cfg.data, k)) is not None), None)
+        if video is not None:
+            events[d.name] = (Path(video), fields[year], seasons[year].overlay_masks)
+    out = cfg.data / "datasets" / args.name
+    import shutil
+
+    shutil.rmtree(out, ignore_errors=True)
+    print(build_dataset(cfg.data, out, events, keypoint_names(fields), set(args.val_events), args.every_s, cfg.calibration))
+
+
+def cmd_train_keypoints(args) -> None:
+    from ultralytics import YOLO
+
+    from frctrack.detection.train_detector import weights_path
+
+    cfg = _setup(args)
+    model = YOLO(str(weights_path(cfg, args.base)))
+    out = cfg.data / "models" / "keypoints"
+    res = model.train(data=str(cfg.data / "datasets" / args.dataset / "data.yaml"), imgsz=args.imgsz, batch=args.batch,
+                      epochs=args.epochs, workers=cfg.detection.workers, amp=True, project=str(out / "runs"), name=args.name,
+                      exist_ok=True, seed=0, fliplr=0.0, mosaic=0.0, hsv_h=0.0, degrees=0.0, plots=False, verbose=False)
+    import shutil
+
+    dst = out / args.name
+    dst.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(Path(res.save_dir) / "weights" / "best.pt", dst / "best.pt")
+    print(dst / "best.pt")
+
+
+def cmd_eval_keypoint_calibration(args) -> None:
+    """Automatic calibration from predicted keypoints vs the manual calibration of the same events:
+    floor points visible in the manual reference, pixel -> floor with the automatic camera (error in m)."""
+    import numpy as np
+    from ultralytics import YOLO
+
+    from frctrack.calibration.keypoints import fit_from_keypoints, keypoint_names, predict
+    from frctrack.calibration.reference import load_references
+
+    cfg = _setup(args)
+    fields = _keypoint_fields(args)
+    names = keypoint_names(fields)
+    model = YOLO(str(cfg.data / "models" / "keypoints" / args.weights / "best.pt"))
+    rows = []
+    for ev in args.events:
+        year = int(ev[:4])
+        field = fields[year]
+        for ref in load_references(cfg.data, ev):
+            h, w = ref.image.shape[:2]
+            pts = predict(model, [ref.image], names, year)
+            fit = fit_from_keypoints(pts, field, (w, h))
+            if fit is None:
+                rows.append({"event": ev, "n_points": len(pts), "ok": False})
+                continue
+            cam, rms, _ = fit
+            g = np.array([[x, y] for x in np.arange(0.5, field.length, 1.0) for y in np.arange(0.5, field.width, 1.0)])
+            px = ref.camera.floor_to_pixel(g)
+            inside = (px[:, 0] >= 0) & (px[:, 0] < w) & (px[:, 1] >= ref.region[:, 1].min()) & (px[:, 1] < ref.region[:, 1].max())
+            err = np.linalg.norm(cam.pixel_to_floor(px[inside]) - g[inside], axis=1)
+            rows.append({"event": ev, "n_points": len(pts), "ok": True, "rms_px": round(rms, 2),
+                         "median_m": round(float(np.median(err)), 3), "p90_m": round(float(np.percentile(err, 90)), 3)})
+            print(rows[-1])
+    ok = [r for r in rows if r.get("ok")]
+    if ok:
+        print({"events": len(rows), "calibrated": len(ok), "median_of_medians_m": float(np.median([r["median_m"] for r in ok])),
+               "median_p90_m": float(np.median([r["p90_m"] for r in ok]))})
+
+
+def cmd_profiles(args) -> None:
+    """Team scouting profiles over all runs -> data/profiles.json (also served to the visualizer)."""
+    from frctrack.analytics.scouting import build_profiles
+
+    cfg = _setup(args)
+    fields = {y: _field(args, y) for y, sc in _seasons(args).items() if sc.field}
+    prof = build_profiles(sorted(p for p in cfg.paths.runs.iterdir() if (p / "tracks.parquet").exists()), fields,
+                          cfg.analytics.hz)
+    out = Path(args.out) if args.out else cfg.data / "profiles.json"
+    out.write_text(json.dumps(prof, separators=(",", ":")))
+    for t in prof["teams"][:10]:
+        print(t["team"], len(t["matches"]), "matches", t["roles"], "pts/match", t["points_est_per_match"])
+    print(f"{len(prof['teams'])} teams -> {out}")
 
 
 def cmd_eval(args) -> None:
@@ -939,6 +1050,9 @@ def main(argv: list[str] | None = None) -> None:
     scp.add_argument("--cpu", action="store_true", help="EasyOCR on the CPU (when the GPU is busy)")
     scp.add_argument("--force", action="store_true")
     scp.set_defaults(func=cmd_scores)
+    pf = sub.add_parser("profiles", help="team scouting profiles over all runs (data/profiles.json)")
+    pf.add_argument("--out")
+    pf.set_defaults(func=cmd_profiles)
     rc = sub.add_parser("recordings", help="write analytics/recording.json for runs from their outputs")
     rc.add_argument("--runs", nargs="+", required=True)
     rc.set_defaults(func=cmd_recordings)
@@ -949,6 +1063,23 @@ def main(argv: list[str] | None = None) -> None:
     iv.add_argument("--dir", required=True)
     iv.add_argument("--force", action="store_true", help="re-extract matches that already have frames")
     iv.set_defaults(func=cmd_import_videos)
+    kd = sub.add_parser("keypoint-dataset", help="field keypoint pose dataset from calibrated events")
+    kd.add_argument("--name", default="keypoints")
+    kd.add_argument("--every-s", type=float, default=2.0)
+    kd.add_argument("--val-events", nargs="*", default=[])
+    kd.set_defaults(func=cmd_keypoint_dataset)
+    tk = sub.add_parser("train-keypoints", help="train the field keypoint (pose) model")
+    tk.add_argument("--dataset", default="keypoints")
+    tk.add_argument("--name", default="v1")
+    tk.add_argument("--base", default="yolo11s-pose.pt")
+    tk.add_argument("--imgsz", type=int, default=1280)
+    tk.add_argument("--batch", type=int, default=8)
+    tk.add_argument("--epochs", type=int, default=80)
+    tk.set_defaults(func=cmd_train_keypoints)
+    ek = sub.add_parser("eval-keypoint-calibration", help="automatic vs manual calibration on events")
+    ek.add_argument("--weights", default="v1")
+    ek.add_argument("--events", nargs="+", required=True)
+    ek.set_defaults(func=cmd_eval_keypoint_calibration)
     ra = sub.add_parser("reassign", help="re-solve final identities of a run from its tracklog.npz")
     ra.add_argument("--run", required=True)
     ra.set_defaults(func=cmd_reassign)

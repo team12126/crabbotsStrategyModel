@@ -181,6 +181,14 @@ Validation: Spearman of alliance offensive time vs alliance teleop points, and w
 red-minus-blue offensive share vs red-minus-blue teleop points (controls for season scale and tracking
 coverage).
 
+**Scouting** (`analytics/scouting.py`): each live-score increase is credited (equal split) to the alliance's
+robots inside their scoring zone in the 2 s before it (`analytics/scoring.csv`, an estimate: robots are
+not observed scoring; opponent fouls also raise a score). `frctrack profiles` aggregates all runs per
+team (`data/profiles.json`): matches, time tracked, occupancy grid (0.5 m, mirrored so the team's
+alliance wall is at x = 0), auto paths, role shares, contacts, estimated points per match. The
+visualizer's Teams tab overlays a team's heatmap and auto paths; recordings carry the attributed
+increases ("+N" over the credited robots).
+
 **IRL (optional, `irl.py`).** Max-entropy IRL on a 1 m grid (9 moves, 0.5 s steps) with linear
 rewards over zone features; per window, the reward weights of the ±10 s trajectory become extra role
 features. Kept only if it improves roles v2 in the grouped CV; it does (`roles.model: v2_irl`).
@@ -218,6 +226,7 @@ python -m frctrack analyze --run runs/K
 python -m frctrack serve [--port 8765]                               # visualizer with every run
 python -m frctrack viewer [--out viewer.html] [--runs runs/K ...]     # standalone visualizer file
 python -m frctrack scores --runs runs/* [--cpu]                      # live scores of finished runs
+python -m frctrack profiles                                          # team scouting profiles
 python -m frctrack recordings --runs runs/*                          # rewrite recording.json from outputs
 python -m frctrack label-roles | train-roles | validate-roles
 ```

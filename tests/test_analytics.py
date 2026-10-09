@@ -129,3 +129,21 @@ def test_maxent_irl_prefers_visited_zone(field):
     for th, path in ((th_s, shuttle), (th_c, camper)):
         r = phi @ th
         assert np.mean([np.mean(r < r[s]) for s in path]) > 0.75
+
+
+def test_scoring_attribution_credits_robots_in_their_scoring_zone():
+    from frctrack.analytics.interactions import Timeline
+    from frctrack.analytics.scouting import attribute_scoring, mirror, points_per_team
+
+    field = load_field(CONFIG, 2026, "fields/2026.yaml")
+    t = np.arange(0, 10, 0.1)
+    pos = np.full((len(t), 2, 2), np.nan)
+    pos[:, 0] = [1.0, 4.0]          # red robot in the blue scoring zone (not its own): never credited
+    pos[:, 1] = [2.0, 4.0]          # blue robot in the blue scoring zone (x < 4.02)
+    tl = Timeline(t, np.arange(len(t)), [254, 1678], ["red", "blue"], pos, np.zeros((len(t), 2)))
+    scores = pd.DataFrame({"match_time_s": [0.0, 3.0, 6.0], "red": [0, 5, 5], "blue": [0, 0, 7]})
+    a = attribute_scoring(tl, scores, field)
+    assert a[a.alliance == "blue"]["teams"].iloc[0] == [1678] and a[a.alliance == "red"]["teams"].iloc[0] == []
+    assert points_per_team(a) == {1678: 7.0}
+    m = mirror(np.array([[1.0, 2.0]]), "red", field)
+    assert np.allclose(m, [[field.length - 1.0, field.width - 2.0]])

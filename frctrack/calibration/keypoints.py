@@ -1,0 +1,134 @@
+"""Field keypoints for automatic calibration.
+
+A YOLO pose model predicts named field points (AprilTag centres and the field config's landmarks, of both
+supported seasons) in a broadcast frame; a camera is then fitted to the predicted points as to hand-marked
+ones. Training labels come for free from events that are already calibrated: every frame of their videos
+that registers to the event's reference gets all keypoints projected (tags only when they face the camera),
+inside the reference's view region.
+"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import cv2
+import numpy as np
+import yaml
+
+from frctrack.calibration.camera import fit_camera_robust, plausible
+from frctrack.calibration.field import Field
+from frctrack.calibration.reference import FrameCalibration, ReferenceCalibrator, load_references
+from frctrack.ingest.video import VideoReader
+
+log = logging.getLogger(__name__)
+
+
+def season_points(field: Field) -> dict[str, np.ndarray]:
+    """Named 3D points of a season: landmarks (floor) and AprilTag centres."""
+    pts = {k: np.array([v[0], v[1], 0.0]) for k, v in field.landmarks.items()}
+    pts.update({f"tag{i}": np.array(p[:3], float) for i, p in field.apriltags.items()})
+    return pts
+
+
+def keypoint_names(fields: dict[int, Field]) -> list[str]:
+    """Union over seasons, as "<year>:<name>" (the model's keypoint order)."""
+    return [f"{y}:{n}" for y in sorted(fields) for n in sorted(season_points(fields[y]))]
+
+
+def _tag_normal(pose) -> np.ndarray:
+    w, x, y, z = pose[3:7]
+    return np.array([1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)])   # R @ [1, 0, 0]
+
+
+def frame_keypoints(calib: FrameCalibration, field: Field, size: tuple[int, int]) -> dict[str, tuple[float, float]]:
+    """Visible keypoints of one registered frame: name -> pixel."""
+    pts = season_points(field)
+    names = list(pts)
+    px = calib.floor.point_to_pixel(np.array([pts[n] for n in names]))
+    ok = calib.usable(px) & (px[:, 0] >= 0) & (px[:, 1] >= 0) & (px[:, 0] < size[0]) & (px[:, 1] < size[1])
+    cam = calib.ref.camera.position()
+    out = {}
+    for n, p, k in zip(names, px, ok):
+        if not k:
+            continue
+        if n.startswith("tag"):
+            pose = field.apriltags[int(n[3:])]
+            if float(_tag_normal(pose) @ (cam - np.array(pose[:3]))) <= 0.2 * np.linalg.norm(cam - np.array(pose[:3])):
+                continue                                  # faces away or nearly edge-on
+        out[n] = (float(p[0]), float(p[1]))
+    return out
+
+
+def build_dataset(data: Path, out: Path, events: dict[str, tuple[Path, Field, list]], names: list[str],
+                  val_events: set[str], every_s: float = 2.0, cal_cfg=None) -> Path:
+    """YOLO pose dataset: one instance per frame (box = extent of the visible keypoints)."""
+    K = len(names)
+    index = {n: i for i, n in enumerate(names)}
+    n_img = {"train": 0, "val": 0}
+    for ev, (video, field, masks) in events.items():
+        refs = load_references(data, ev)
+        if not refs:
+            continue
+        split = "val" if ev in val_events else "train"
+        cal = ReferenceCalibrator(refs, cal_cfg, masks)
+        for f in VideoReader(video, process_fps=1.0 / every_s):
+            c = cal.update(f.image, True)
+            if not c.valid:
+                continue
+            h, w = f.image.shape[:2]
+            kp = frame_keypoints(c, field, (w, h))
+            if len(kp) < 6:
+                continue
+            arr = np.zeros((K, 3))
+            for n, (u, v) in kp.items():
+                arr[index[f"{field.year}:{n}"]] = (u / w, v / h, 2)
+            vis = arr[arr[:, 2] > 0, :2]
+            lo, hi = vis.min(axis=0), vis.max(axis=0)
+            pad = 0.05 * (hi - lo) + 0.01
+            lo, hi = np.clip(lo - pad, 0, 1), np.clip(hi + pad, 0, 1)
+            stem = f"{ev}_{int(f.t_s * 10):06d}"
+            img = out / "images" / split / f"{stem}.jpg"
+            img.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(img), f.image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            lab = out / "labels" / split / f"{stem}.txt"
+            lab.parent.mkdir(parents=True, exist_ok=True)
+            lab.write_text(f"0 {(lo[0] + hi[0]) / 2:.6f} {(lo[1] + hi[1]) / 2:.6f} {hi[0] - lo[0]:.6f} {hi[1] - lo[1]:.6f} "
+                           + " ".join(f"{a:.6f} {b:.6f} {int(v)}" for a, b, v in arr) + "\n")
+            n_img[split] += 1
+        log.info("%s: %s", ev, n_img)
+    yml = out / "data.yaml"
+    yml.write_text(yaml.safe_dump({"path": str(out), "train": "images/train", "val": "images/val", "names": {0: "field"},
+                                   "kpt_shape": [K, 3], "keypoint_names": names}))
+    return yml
+
+
+def predict(model, images: list[np.ndarray], names: list[str], year: int, min_conf: float = 0.5) -> dict[str, np.ndarray]:
+    """Median pixel of each of `year`'s keypoints over images (confident predictions only)."""
+    acc: dict[str, list] = {}
+    for r in model.predict(images, verbose=False, conf=0.25):
+        if r.keypoints is None or not len(r.keypoints):
+            continue
+        k = int(r.boxes.conf.argmax())
+        xy = r.keypoints.xy[k].cpu().numpy()
+        cf = r.keypoints.conf[k].cpu().numpy() if r.keypoints.conf is not None else np.ones(len(xy))
+        for n, p, c in zip(names, xy, cf):
+            y, _, name = n.partition(":")
+            if int(y) == year and c >= min_conf:
+                acc.setdefault(name, []).append(p)
+    return {n: np.median(np.array(v), axis=0) for n, v in acc.items() if len(v) >= max(1, len(images) // 3)}
+
+
+def fit_from_keypoints(points: dict[str, np.ndarray], field: Field, size: tuple[int, int]):
+    """Camera from predicted keypoints. Returns (camera, rms px, region polygon) or None."""
+    if len(points) < 6:
+        return None
+    w, h = size
+    ys = np.array([p[1] for p in points.values()])
+    bottom = float(min(h, ys.max() + 0.05 * h))
+    region = [[0, 0], [w, 0], [w, bottom], [0, bottom]]
+    try:
+        cam, rms, _ = fit_camera_robust({k: v.tolist() for k, v in points.items()}, season_points(field), {},
+                                        (w / 2, bottom / 2), width_px=float(w))
+    except ValueError:
+        return None
+    return (cam, rms, region) if plausible(cam) else None

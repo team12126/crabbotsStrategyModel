@@ -13,6 +13,7 @@ Format "frctrack-recording", version 1 (all times in match seconds: auto is [0, 
             state per sample: 0 not seen yet, 1 detected, 2 predicted (not detected); `teams` lists label
             changes (sample index, team number or "?")
     score   {t: [s], red: [...], blue: [...]} | null  live score read from the broadcast overlay
+    scoring [{t, alliance, points, teams}]            score increases credited to robots in the scoring zone
     events  [{t0, t1, kind, a, b, x, y}]               opposite-alliance contacts ("contact"/"close")
     roles   [{team, t0, t1, role}]
 """
@@ -43,7 +44,7 @@ def final_scores(match: dict | None) -> dict | None:
 
 def build(tracks: pd.DataFrame, meta: dict, length: float, width: float, hz: float = 10.0,
           match: dict | None = None, scores: pd.DataFrame | None = None, interactions: pd.DataFrame | None = None,
-          roles: pd.DataFrame | None = None) -> dict:
+          roles: pd.DataFrame | None = None, scoring: pd.DataFrame | None = None) -> dict:
     key = meta["match_key"]
     t_end = float(np.nanmax(tracks["match_time_s"]))
     t = np.arange(0.0, t_end + 1e-9, 1.0 / hz)
@@ -81,11 +82,14 @@ def build(tracks: pd.DataFrame, meta: dict, length: float, width: float, hz: flo
                   "teams": meta["schedule"], "final": final_scores(match)},
         "field": {"season": int(key[:4]), "length": length, "width": width},
         "clock": {"auto_s": float(clk.get("auto_s", 15.0)), "teleop_s": float(clk.get("teleop_s", 135.0))},
-        "hz": hz, "n": len(t), "robots": robots, "score": None, "events": [], "roles": [],
+        "hz": hz, "n": len(t), "robots": robots, "score": None, "scoring": [], "events": [], "roles": [],
     }
     if scores is not None and len(scores):
         rec["score"] = {"t": scores["match_time_s"].round(2).tolist(), "red": scores["red"].astype(int).tolist(),
                         "blue": scores["blue"].astype(int).tolist()}
+    if scoring is not None and len(scoring):
+        rec["scoring"] = [{"t": float(r.t), "alliance": r.alliance, "points": int(r.points),
+                           "teams": [int(x) for x in r.teams]} for r in scoring.itertuples()]
     if interactions is not None and len(interactions):
         rec["events"] = [{"t0": round(float(r.start_s), 2), "t1": round(float(r.end_s), 2),
                           "kind": "contact" if bool(r.likely_contact) else "close", "a": int(r.team_a), "b": int(r.team_b),

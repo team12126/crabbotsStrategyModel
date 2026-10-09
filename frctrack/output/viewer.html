@@ -86,7 +86,7 @@ __THREE__
       <button class="ctl" data-cam="broadcast">Broadcast</button>
       <button class="ctl" id="follow" aria-pressed="false">Follow robot</button>
     </div>
-    <div class="empty" id="empty"><div><b>Drop match recordings here</b>recording.json files from <span class="mono">runs/&lt;match&gt;/analytics/</span>,<br>or use <i>Open files</i> / <i>Open folder</i> below.</div></div>
+    <div class="empty" id="empty"><div><b>Drop match recordings here</b>recording.json files from <span class="mono">runs/&lt;match&gt;/analytics/</span> (and profiles.json),<br>or use <i>Open files</i> / <i>Open folder</i> below.</div></div>
     <div class="drop" id="drop">Drop recording.json files</div>
     <div class="hint">drag: orbit · right-drag: pan · scroll: zoom · space: play · ←/→: ±5 s</div>
   </div>
@@ -94,6 +94,7 @@ __THREE__
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="robots" aria-selected="true">Robots</button>
       <button role="tab" data-tab="events" aria-selected="false">Events</button>
+      <button role="tab" data-tab="teams" aria-selected="false">Teams</button>
       <button role="tab" data-tab="info" aria-selected="false">Info</button>
     </div>
     <div class="panel" id="panel"></div>
@@ -195,6 +196,11 @@ function setOpacity(r, k) {
   for (const m of r.mats) { m.opacity = k; m.transparent = k < 1; m.depthWrite = k >= 1; m.needsUpdate = true; }
 }
 const pulses = [];
+// "+N" popups when an alliance's score goes up, over the credited robots (or mid-field if none)
+const popups = [];
+function popup() { const sp = makeLabel(); sp.scale.set(1.1, 0.41, 1); scene.add(sp); return sp; }
+// team profile overlay: occupancy heatmap on the carpet + autonomous paths
+let teamOverlay = null, PROFILES = null, teamSel = null;
 function pulse() { const m = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.3, 32), new THREE.MeshBasicMaterial({ color: 0xffb627, transparent: true, opacity: 0.9, side: THREE.DoubleSide })); m.position.z = 0.02; scene.add(m); return m; }
 
 // ---------- state ----------
@@ -220,6 +226,7 @@ async function select(i) {
 function load(rec) {
   for (const r of robots) { scene.remove(r.g); scene.remove(r.trail); }
   for (const p of pulses) scene.remove(p); pulses.length = 0;
+  for (const p of popups) scene.remove(p); popups.length = 0; clearTeam();
   R = rec; $("empty").style.display = "none";
   R.T = (R.n - 1) / R.hz;
   buildField(R);
@@ -261,6 +268,16 @@ function seek(t) {
   while (pulses.length < live.length) pulses.push(pulse());
   pulses.forEach((p, j) => { const e = live[j]; p.visible = !!e; if (e) { const k = 1 + 2 * ((tNow - e.t0) % 0.8); p.position.set(e.x, e.y, 0.02); p.scale.set(k, k, 1);
     p.material.color.setHex(e.kind === "contact" ? 0xffb627 : 0x8b97a6); } });
+  const scEv = (R.scoring || []).filter(e => e.t <= tNow && tNow <= e.t + 1.2), want = [];
+  for (const e of scEv) {
+    const fi = Math.min(Math.floor(e.t * R.hz), R.n - 1);
+    const at = e.teams.map(tm => robots.find(r => teamAt(r.d, fi) === String(tm))).filter(Boolean);
+    if (at.length) at.forEach(r => want.push([r.g.position.x, r.g.position.y, e])); else want.push([R.field.length / 2, R.field.width / 2, e]);
+  }
+  while (popups.length < want.length) popups.push(popup());
+  popups.forEach((sp, j) => { const w = want[j]; sp.visible = !!w; if (!w) return; const [x, y, e] = w, k = (tNow - e.t) / 1.2;
+    sp.position.set(x, y, 1.9 + 0.8 * k); sp.material.opacity = 1 - 0.8 * k;
+    setLabel(sp, "+" + e.points, false); sp.material.color.set(e.alliance === "red" ? 0xff8a8a : 0x8ab4ff); });
   const A = R.clock.auto_s, Tt = R.clock.teleop_s;
   const [rem, ph] = tNow < A ? [A - tNow, "Auto"] : tNow < A + Tt ? [A + Tt - tNow, "Teleop"] : [0, "Match over"];
   $("clock").textContent = fmt(rem); $("phase").textContent = ph;
@@ -307,17 +324,37 @@ function drawCursor() {
 }
 graph.onclick = e => { if (!R) return; const r = graph.getBoundingClientRect(); seek(R.T * (e.clientX - r.left - 4) / (r.width - 8)); };
 
+// ---------- team profile overlay ----------
+function clearTeam() { if (teamOverlay) { scene.remove(teamOverlay); teamOverlay = null; } }
+function showTeam(team) {
+  clearTeam(); if (teamSel === team) { teamSel = null; renderPanel(); return; } teamSel = team;
+  const t = PROFILES.teams.find(x => x.team === team); if (!t || !R) return;
+  const g = new THREE.Group(), grid = t.occupancy.grid, c = t.occupancy.cell_m, nx = grid.length, ny = grid[0].length;
+  const cv = document.createElement("canvas"); cv.width = nx; cv.height = ny;
+  const ctx = cv.getContext("2d"), top = Math.max(...grid.flat());
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const v = grid[i][j] / top; if (v <= 0) continue;
+    ctx.fillStyle = `rgba(255,${Math.round(220 - 170 * v)},40,${0.15 + 0.7 * Math.sqrt(v)})`; ctx.fillRect(i, ny - 1 - j, 1, 1); }
+  const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.LinearFilter;
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(nx * c, ny * c), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  plane.position.set(nx * c / 2, ny * c / 2, 0.015); g.add(plane);
+  for (const p of t.auto_paths) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(p.xy.map(([x, y]) => new THREE.Vector3(x, y, 0.05))),
+    new THREE.LineBasicMaterial({ color: 0xffb627 })));
+  scene.add(g); teamOverlay = g; renderPanel();
+}
+
 // ---------- side panel ----------
 function renderPanel() {
   const el = $("panel"); if (!R) { el.innerHTML = '<p class="muted">No match loaded.</p>'; return; }
   const i = Math.min(Math.floor(tNow * R.hz), R.n - 1);
   if (tab === "robots") {
+    const pts = {}; for (const e of R.scoring || []) if (e.t <= tNow) for (const tm of e.teams) pts[tm] = (pts[tm] || 0) + e.points / e.teams.length;
     el.innerHTML = robots.map((r, k) => { const d = r.d, team = teamAt(d, i) || "not seen yet", st = +d.state[i];
-      const role = team && team !== "?" ? roleAt(team, tNow) : null;
+      const role = team && team !== "?" ? roleAt(team, tNow) : null, pt = pts[team];
       return `<div class="row" data-k="${k}"><span class="dot" style="background:${d.alliance === "red" ? "#ff5a5a" : "#4c8dff"}"></span>
-        <span><b>${team}</b> <span class="muted mono">${st === 1 ? "seen" : st === 2 ? "predicted" : ""}</span></span>
+        <span><b>${team}</b> <span class="muted mono">${st === 1 ? "seen" : st === 2 ? "predicted" : ""}${pt ? " · ≈" + Math.round(pt) + " pts" : ""}</span></span>
         ${role ? `<span class="tag" style="background:#${ROLE[role].toString(16).padStart(6, "0")}">${role}</span>` : "<span></span>"}</div>`; }).join("")
-      + '<p class="muted" style="margin-top:10px">Click a robot to follow it. Translucent robots are predicted positions while the camera does not see them.</p>';
+      + '<p class="muted" style="margin-top:10px">Click a robot to follow it. Translucent robots are predicted positions while the camera does not see them.'
+      + (R.scoring && R.scoring.length ? ' Points (≈) credit each score increase to the alliance robots in their scoring zone just before it: an estimate.' : '') + '</p>';
     el.querySelectorAll(".row").forEach(n => n.onclick = () => setFollow(follow === +n.dataset.k ? -1 : +n.dataset.k));
   } else if (tab === "events") {
     const ev = R.events.slice().sort((a, b) => a.t0 - b.t0);
@@ -325,6 +362,14 @@ function renderPanel() {
       <span>${e.a} – ${e.b} <span class="muted mono">${e.kind}</span></span><span class="mono muted">${e.t0.toFixed(1)} s</span></div>`).join("")
       : '<p class="muted">No opposite-alliance contacts detected.</p>';
     el.querySelectorAll(".row").forEach(n => n.onclick = () => seek(+n.dataset.t));
+  } else if (tab === "teams") {
+    if (!PROFILES) { el.innerHTML = '<p class="muted">No team profiles loaded. Run <span class="mono">frctrack profiles</span>; they appear here with <span class="mono">frctrack serve</span>, or open / drop <span class="mono">profiles.json</span>.</p>'; return; }
+    const list = PROFILES.teams.filter(t => t.season === R.field.season);
+    el.innerHTML = `<p class="muted">${list.length} teams in ${R.field.season}. Click one to show where it drives (heatmap, its own alliance wall on the left) and its auto paths.</p>`
+      + list.map(t => `<div class="row" data-team="${t.team}"><span class="dot" style="background:${teamSel === t.team ? "#ffb627" : "#2a3340"}"></span>
+        <span><b>${t.team}</b> <span class="muted mono">${t.matches.length} match${t.matches.length > 1 ? "es" : ""}${t.points_est_per_match != null ? " · ≈" + t.points_est_per_match + " pts" : ""}</span></span>
+        <span class="mono muted">${Object.entries(t.roles).sort((a, b) => b[1] - a[1]).slice(0, 1).map(([k, v]) => k + " " + Math.round(100 * v) + "%").join("")}</span></div>`).join("");
+    el.querySelectorAll(".row").forEach(n => n.onclick = () => showTeam(+n.dataset.team));
   } else {
     const m = R.match, f = m.final;
     el.innerHTML = `<p><b>${m.key}</b></p>
@@ -354,11 +399,12 @@ document.addEventListener("keydown", e => { if (e.target.tagName === "SELECT" ||
 async function readFiles(list) {
   let last = -1;
   for (const f of list) { if (!/\.json$/i.test(f.name)) continue;
-    try { const rec = JSON.parse(await f.text()); if (rec.format === "frctrack-recording") last = addRecording(rec, f.name); } catch (err) { console.warn(f.name, err); } }
-  if (last >= 0) select(last); else alert("No frctrack recordings found (looking for recording.json files).");
+    try { const rec = JSON.parse(await f.text()); if (rec.format === "frctrack-recording") last = addRecording(rec, f.name);
+      else if (rec.format === "frctrack-profiles") { PROFILES = rec; if (R) renderPanel(); } } catch (err) { console.warn(f.name, err); } }
+  if (last >= 0) select(last); else if (!PROFILES) alert("No frctrack recordings found (looking for recording.json files).");
 }
 $("files").onchange = e => readFiles([...e.target.files]);
-$("folder").onchange = e => readFiles([...e.target.files].filter(f => /recording\.json$/i.test(f.name)));
+$("folder").onchange = e => readFiles([...e.target.files].filter(f => /(recording|profiles)\.json$/i.test(f.name)));
 let dragDepth = 0;
 stage.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; $("drop").classList.add("on"); });
 stage.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("drop").classList.remove("on"); } });
@@ -374,7 +420,8 @@ function tick(now) {
 (async () => {
   resize(); renderPanel();
   for (const rec of EMBEDDED) addRecording(rec);
-  if (SERVER) { try { for (const r of await (await fetch("api/recordings")).json()) addRecording(null, r.key, r.url); } catch (err) { console.warn(err); } }
+  if (SERVER) { try { for (const r of await (await fetch("api/recordings")).json()) addRecording(null, r.key, r.url); } catch (err) { console.warn(err); }
+    try { const pr = await fetch("api/profiles"); if (pr.ok) PROFILES = await pr.json(); } catch (err) { console.warn(err); } }
   if (recs.length) select(0);
   requestAnimationFrame(tick);
 })();
