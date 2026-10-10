@@ -117,6 +117,17 @@ point into a robot-cylinder box (`hand`, oversampled in training). Older seasons
 bootstrap labels on the season-survey frames (`--survey`) until their harvest frames arrive. CVAT
 can correct any round.
 Evaluation is on `gold`: hand-labelled frames of the held-out matches only.
+**Reviewed labels** (`detection/review.py`, replacing the automatic rounds, which failed visual QA: missing
+robots, boxes on structures and overlays). Convention: every robot anywhere in the image (insets and
+off-field too) gets a tight box over its visible extent (top of its mechanisms to the bottom of its bumpers);
+the cylinder boxes of `hand`/`gold` are re-boxed the same way. Candidates per frame: detector with
+test-time augmentation plus 2x2 zoomed tiles at conf 0.1 (high recall). A reviewer (a vision model following
+`data/review/INSTRUCTIONS2.md`, or a person) sees numbered boxes with pixel rulers and marks each box
+bad / loose (+ corrected box) / wrong colour, adds boxes for robots without one, and marks robots it cannot
+box; those are greyed out of the training image so they are not learned as background. 10% of images carry
+a planted error (box removed, added or recoloured) to measure the reviewer; test labels (`review-batch
+--heldout`) are reviewed twice independently and kept where both agree; a separate audit of finished labels
+gives the residual error rate.
 
 **Tracking** (`tracking/tracker.py`). Exactly 3 red + 3 blue slots, born on the first confident
 unclaimed detection, never deleted. CV Kalman on (x, y, vx, vy) in metres (speed clamped, velocity
@@ -229,6 +240,8 @@ python -m frctrack autolabel --round R --survey                    # survey fram
 python -m frctrack clean-labels --src R --dst Rc                     # drop static field structures
 python -m frctrack train-detector --stage finetune --rounds R... [--epochs --init --name --base --batch]
 python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed held-out test set
+python -m frctrack review-batch --name B --n 600 [--heldout]        # candidates + review images (data/review/B)
+python -m frctrack review-apply --names B... --round rC             # verdicts -> clean round
 python -m frctrack calibrate --match K --t S [--auto] [--points JSON] [--keypoints v1]
 python -m frctrack keypoint-dataset | train-keypoints | eval-keypoint-calibration --events E...
 python -m frctrack event --event E [--quals-only]                  # download, auto-calibrate, track, profile

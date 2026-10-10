@@ -338,7 +338,8 @@ def audit_batch(data: Path, round_name: str, name: str, n: int, seed: int = 0) -
     (root / "img").mkdir(parents=True, exist_ok=True)
     items = []
     for f in rng.sample(labs, min(n, len(labs))):
-        img = cv2.imread(str(image_dir(data, round_name) / f.parent.name / f"{f.stem}.jpg"))
+        src = image_dir(data, round_name) / f.parent.name / f"{f.stem}.jpg"
+        img = cv2.imread(str(src))
         if img is None:
             continue
         h, w = img.shape[:2]
@@ -349,7 +350,7 @@ def audit_batch(data: Path, round_name: str, name: str, n: int, seed: int = 0) -
             r["n"] = k
         iid = len(items) + 1
         cv2.imwrite(str(root / "img" / f"{iid:04d}.jpg"), render(img, robots), [cv2.IMWRITE_JPEG_QUALITY, 92])
-        items.append({"id": iid, "match": f.parent.name, "frame": int(f.stem), "path": str(f), "size": [w, h],
+        items.append({"id": iid, "match": f.parent.name, "frame": int(f.stem), "path": src.relative_to(data).as_posix(), "size": [w, h],
                       "robots": robots, "bumpers": []})
     (root / "items.json").write_text(json.dumps(items))
     (root / "key.json").write_text("{}")
@@ -364,3 +365,33 @@ def audit_errors(verdicts: dict[int, dict]) -> dict:
             "wrong_boxes": sum(len(set(v.get("bad", [])) | set(v.get("loose", [])) | set(v.get("recolor", [])))
                                for v in verdicts.values()),
             "unboxed_robots": sum(len(v.get("add", [])) + len(v.get("missed", [])) for v in verdicts.values())}
+
+
+def apply_double(data: Path, name: str, round_name: str, subs: tuple[str, str], agree_iou: float = 0.7) -> dict:
+    """Test labels from two independent reviews: images where both agree (same robots, same colours, boxes
+    within `agree_iou`, nothing left unboxable) are written with the two boxes averaged; the rest are listed
+    for adjudication. No greying: test images stay as filmed."""
+    root = data / "review" / name
+    items = {it["id"]: it for it in json.loads((root / "items.json").read_text())}
+    va, vb = (load_verdicts(root, s) for s in subs)
+    st = compare(items, va, vb, agree_iou)
+    written = []
+    for iid, verdict in st["per_image"].items():
+        if verdict != "agree" or va[iid].get("missed") or vb[iid].get("missed"):
+            continue
+        fa, _, _ = final_boxes(items[iid], va[iid])
+        fb, _, _ = final_boxes(items[iid], vb[iid])
+        m, _, _ = match_boxes(fa, fb)
+        it = items[iid]
+        w, h = it["size"]
+        boxes = [(fa[i][0], np.clip((fa[i][1] + fb[j][1]) / 2, 0, [w, h, w, h])) for i, j, _ in m]
+        yolo = [(c, (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h, (b[2] - b[0]) / w, (b[3] - b[1]) / h) for c, b in boxes]
+        stem = f"{int(it['frame']):06d}"
+        write_labels(label_dir(data, round_name) / it["match"] / f"{stem}.txt", yolo)
+        dst = image_dir(data, round_name) / it["match"] / f"{stem}.jpg"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(dst), cv2.imread(str(data / it["path"])), [cv2.IMWRITE_JPEG_QUALITY, 95])
+        written.append(iid)
+    st["written"] = len(written)
+    st["disagree"] = [i for i, v in st["per_image"].items() if i not in written and v != "skip"]
+    return st
