@@ -130,14 +130,17 @@ def mine_video(video: Path, detector, usable, out_round: str, data: Path, match_
 
 def mine_confirmed(run_dir: Path, video: Path, regions: dict[str, np.ndarray], out_round: str, data: Path,
                    per_match: int = 40, min_gap_s: float = 1.0, fill: int = 114, min_conf: float = 0.3,
-                   max_overlap: float = 0.3) -> int:
+                   max_overlap: float = 0.5, max_interp_s: float = 0.4, max_interp: int = 3) -> int:
     """Training frames from a finished run: frames where all six robots are matched to detections
     (so the label set is complete). Each matched detection - including low-confidence ones the
     tracker confirmed by physics and identity - becomes a robot box of its track's alliance, with its
     bumper box when present. Pixels outside the calibrated main view (insets, crowd) are filled grey,
-    so robots there are neither labelled nor negatives. Frames are skipped when a box is below
-    `min_conf` or two robot boxes overlap (IoU > `max_overlap`: likely a duplicate on one robot, which
-    means another robot went unlabelled). `regions`: reference name -> view polygon."""
+    so robots there are neither labelled nor negatives. A robot the detector missed for at most
+    `max_interp_s`, detected before and after within the same tracklet (same robot, no re-acquisition),
+    gets the box interpolated between those detections - these are the hard examples - with at most
+    `max_interp` such boxes per frame. Frames are skipped when a detected box is below `min_conf` or two
+    robot boxes overlap (IoU > `max_overlap`: likely a duplicate on one robot, which means another robot
+    went unlabelled). `regions`: reference name -> view polygon."""
     import json
 
     import pandas as pd
@@ -149,16 +152,35 @@ def mine_confirmed(run_dir: Path, video: Path, regions: dict[str, np.ndarray], o
     if not regs:
         return 0
     reg_frames = np.array([r["frame"] for r in regs])
+    fps = json.loads((run_dir / "run_meta.json").read_text())["fps"]
+    cols = ["box_x1", "box_y1", "box_x2", "box_y2"]
+    bcols = ["bumper_x1", "bumper_y1", "bumper_x2", "bumper_y2"]
+    t = t.sort_values(["track_id", "frame"]).reset_index(drop=True)
+    t["interp"] = False
+    gap_max = int(round(max_interp_s * fps))
+    for _, g in t.groupby("track_id"):
+        det = g.index[g["box_x1"].notna()].to_numpy()
+        for a, b in zip(det[:-1], det[1:]):
+            n_gap = b - a - 1
+            if n_gap < 1 or n_gap > gap_max or t.at[a, "tracklet"] != t.at[b, "tracklet"] or t.loc[a + 1:b, "reacquired"].any():
+                continue
+            w = np.arange(1, n_gap + 1)[:, None] / (n_gap + 1)
+            t.loc[a + 1:b - 1, cols] = (1 - w) * t.loc[a, cols].to_numpy(float) + w * t.loc[b, cols].to_numpy(float)
+            t.loc[a + 1:b - 1, "interp"] = True
+            if bcols[0] in t and np.isfinite(t.loc[[a, b], bcols].to_numpy(float)).all():
+                t.loc[a + 1:b - 1, bcols] = (1 - w) * t.loc[a, bcols].to_numpy(float) + w * t.loc[b, bcols].to_numpy(float)
     m = t[t["box_x1"].notna()]
     ok = []
     for f, g in m.groupby("frame"):
-        if len(g) != 6 or ("box_conf" in g and g["box_conf"].min() < min_conf):
+        if len(g) != 6 or g["interp"].sum() > max_interp:
             continue
-        B = g[["box_x1", "box_y1", "box_x2", "box_y2"]].to_numpy()
+        det_conf = g.loc[~g["interp"], "box_conf"] if "box_conf" in g else pd.Series(dtype=float)
+        if len(det_conf) and det_conf.min() < min_conf:
+            continue
+        B = g[cols].to_numpy()
         if all(_iou(B[i], B[j]) <= max_overlap for i in range(6) for j in range(i + 1, 6)):
             ok.append(f)
     complete = np.array(ok, int)
-    fps = json.loads((run_dir / "run_meta.json").read_text())["fps"]
     picked, last = [], -1e9
     for f in complete:                               # spread in time
         if f - last >= min_gap_s * fps:

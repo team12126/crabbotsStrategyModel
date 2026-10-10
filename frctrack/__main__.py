@@ -269,7 +269,10 @@ def cmd_autolabel(args) -> None:
     picked = []
     for mk in matches:
         rows = manifest.query("SELECT frame_idx, video_t_s, path FROM frames WHERE match_key=? ORDER BY frame_idx", (mk,))
-        clock = clock_from_frames(cfg.data, rows, season, cfg.ingest.clock, reader, mk)
+        if args.fast_pick:          # no clock OCR: the middle 80% of a match video is almost all match play
+            clock, rows = None, rows[len(rows) // 10:len(rows) - len(rows) // 10]
+        else:
+            clock = clock_from_frames(cfg.data, rows, season, cfg.ingest.clock, reader, mk)
         sel = pick_for_labeling(rows, args.per_match, clock, seed=cfg.harvest.seed)
         picked += [(mk, r["frame_idx"], cfg.data / r["path"]) for r in sel]
         logging.info("%s: clock=%s, %d frames", mk, "yes" if clock else "no", len(sel))
@@ -332,6 +335,36 @@ def cmd_mine_temporal(args) -> None:
         n = mine_video(Path(kept_video(cfg.data, m)), det, usable, args.round, cfg.data, m,
                        clk["auto_start_s"], clk["teleop_start_s"] + clk["teleop_s"], masks=season.overlay_masks)
         print(f"{m}: {n} frames")
+
+
+def cmd_review_batch(args) -> None:
+    from ultralytics import YOLO
+
+    from frctrack.detection.dataset import heldout_matches
+    from frctrack.detection.review import make_batch, pick_pool
+    from frctrack.detection.train_detector import detector_weights
+    from frctrack.harvest.manifest import Manifest
+
+    cfg = _setup(args)
+    held = heldout_matches(cfg.data)
+    weights = {int(k): float(v) for k, v in (kv.split(":") for kv in args.years)}
+    used: set[tuple[str, int]] = set()
+    for f in (cfg.data / "review").glob("*/items.json"):          # never the same frame in two batches
+        used |= {(it["match"], it["frame"]) for it in json.loads(f.read_text())}
+    frames = pick_pool(Manifest(cfg.manifest_path), args.n * 2, args.seed, weights, held,
+                       only=held if args.heldout else None, per_match=args.per_match)
+    frames = [f for f in frames if (f[0], f[1]) not in used][:args.n]
+    model = YOLO(str(detector_weights(cfg, args.detector)))
+    root = make_batch(cfg.data, args.name, frames, model, args.seed, 0.0 if args.heldout else args.seed_frac)
+    print(f"{len(frames)} review images in {root / 'img'}")
+
+
+def cmd_review_apply(args) -> None:
+    from frctrack.detection.review import apply
+
+    cfg = _setup(args)
+    for name in args.names:
+        print(name, json.dumps(apply(cfg.data, name, args.round)))
 
 
 def cmd_mine_tracks(args) -> None:
@@ -885,12 +918,16 @@ def cmd_train_keypoints(args) -> None:
     from frctrack.detection.train_detector import weights_path
 
     cfg = _setup(args)
-    model = YOLO(str(weights_path(cfg, args.base)))
     out = cfg.data / "models" / "keypoints"
-    res = model.train(data=str(cfg.data / "datasets" / args.dataset / "data.yaml"), imgsz=args.imgsz, batch=args.batch,
-                      epochs=args.epochs, workers=cfg.detection.workers, amp=True, project=str(out / "runs"), name=args.name,
-                      exist_ok=True, seed=0, fliplr=0.0, mosaic=0.0, hsv_h=0.0, degrees=0.0, scale=0.25,
-                      translate=0.05, plots=False, verbose=False)
+    workers = cfg.detection.workers if args.workers is None else args.workers
+    if args.resume:                  # continue an interrupted run (e.g. with fewer data-loader workers)
+        res = YOLO(str(out / "runs" / args.name / "weights" / "last.pt")).train(resume=True, workers=workers)
+    else:
+        model = YOLO(str(weights_path(cfg, args.base)))
+        res = model.train(data=str(cfg.data / "datasets" / args.dataset / "data.yaml"), imgsz=args.imgsz,
+                          batch=args.batch, epochs=args.epochs, workers=workers, amp=True, project=str(out / "runs"),
+                          name=args.name, exist_ok=True, seed=0, fliplr=0.0, mosaic=0.0, hsv_h=0.0, degrees=0.0,
+                          scale=0.25, translate=0.05, plots=False, verbose=False)
     import shutil
 
     dst = out / args.name
@@ -1051,6 +1088,7 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--year", type=int, help="season to label (harvested frames); not needed with --survey")
     a.add_argument("--survey", action="store_true", help="label the season-survey frames of every season")
     a.add_argument("--new-only", action="store_true", help="only matches without labels in any round")
+    a.add_argument("--fast-pick", action="store_true", help="pick frames from the middle of the video without reading the clock")
     a.add_argument("--per-match", type=int, default=25)
     a.add_argument("--detector", help="data/models/detector/<name>: use a trained detector instead of the bootstrap")
     a.add_argument("--base", help="label round whose boxes are kept; detector boxes are added (self-training)")
@@ -1152,6 +1190,20 @@ def main(argv: list[str] | None = None) -> None:
 
     ec = sub.add_parser("eval-calibration", help="leave-one-out field-position error of the calibrations")
     ec.set_defaults(func=cmd_eval_calibration)
+    rb = sub.add_parser("review-batch", help="candidate boxes + numbered review images for a frame pool")
+    rb.add_argument("--name", required=True)
+    rb.add_argument("--n", type=int, default=200)
+    rb.add_argument("--seed", type=int, default=0)
+    rb.add_argument("--years", nargs="+", default=["2026:0.45", "2025:0.3", "2024:0.15", "2023:0.07", "2022:0.03"])
+    rb.add_argument("--per-match", type=int, default=3)
+    rb.add_argument("--detector", default=None)
+    rb.add_argument("--seed-frac", type=float, default=0.1, help="images with a planted error (reviewer check)")
+    rb.add_argument("--heldout", action="store_true", help="frames of held-out matches only (test labels)")
+    rb.set_defaults(func=cmd_review_batch)
+    ra = sub.add_parser("review-apply", help="reviewed batches -> clean label round")
+    ra.add_argument("--names", nargs="+", required=True)
+    ra.add_argument("--round", required=True)
+    ra.set_defaults(func=cmd_review_apply)
     mt = sub.add_parser("mine-tracks", help="label rounds from run frames where all six robots were tracked")
     mt.add_argument("--runs", nargs="+", required=True)
     mt.add_argument("--round", required=True)
@@ -1206,6 +1258,8 @@ def main(argv: list[str] | None = None) -> None:
     tk.add_argument("--imgsz", type=int, default=1280)
     tk.add_argument("--batch", type=int, default=8)
     tk.add_argument("--epochs", type=int, default=80)
+    tk.add_argument("--resume", action="store_true")
+    tk.add_argument("--workers", type=int, default=None)
     tk.set_defaults(func=cmd_train_keypoints)
     ek = sub.add_parser("eval-keypoint-calibration", help="automatic vs manual calibration on events")
     ek.add_argument("--weights", default="v1")
