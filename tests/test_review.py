@@ -64,3 +64,19 @@ def test_fix_and_add(tmp_path):
     assert robots == [(0, 150, 160), (1, 450, 150), (1, 940, 340)]
     img = cv2.imread(str(tmp_path / "labels/detect/rX_images/m1/000010.jpg"))
     assert abs(int(img[150, 750, 0]) - GREY) < 6           # loose box 3 without a fix: greyed
+
+
+def test_apply_double_keeps_agreed_and_greys_disputed(tmp_path):
+    from frctrack.detection.review import apply_double
+    root = _batch(tmp_path, [])
+    a = {"id": 1, "bad": [], "loose": [], "recolor": [], "fix": {"1": [100, 100, 200, 200]}, "add": [], "missed": [], "skip": False}
+    b = {"id": 1, "bad": [3], "loose": [], "recolor": [], "fix": {"1": [104, 100, 204, 200]}, "add": [["red", 1000, 500, 1060, 560]], "missed": [], "skip": False}
+    (root / "va").mkdir(); (root / "vb").mkdir()
+    (root / "va" / "a.jsonl").write_text(json.dumps(a)); (root / "vb" / "b.jsonl").write_text(json.dumps(b))
+    st = apply_double(tmp_path, "b", "tX", ("va", "vb"))
+    assert st["written"] == 1 and st["gt_boxes"] == 2           # robot 1 (averaged) and robot 2
+    labs = read_labels(tmp_path / "labels/detect/tX/m1/000010.txt")
+    assert sorted(round(x * 1280) for _, x, *_ in labs) == [152, 450]
+    img = cv2.imread(str(tmp_path / "labels/detect/tX_images/m1/000010.jpg"))
+    assert abs(int(img[530, 1030, 0]) - GREY) < 6               # robot only reviewer b added: ignored
+    assert abs(int(img[150, 750, 0]) - GREY) < 6                # robot 3, bad for b only: ignored

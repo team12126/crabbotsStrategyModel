@@ -379,31 +379,44 @@ def audit_errors(verdicts: dict[int, dict]) -> dict:
             "unboxed_robots": sum(len(v.get("add", [])) + len(v.get("missed", [])) for v in verdicts.values())}
 
 
-def apply_double(data: Path, name: str, round_name: str, subs: tuple[str, str], agree_iou: float = 0.7) -> dict:
-    """Test labels from two independent reviews: images where both agree (same robots, same colours, boxes
-    within `agree_iou`, nothing left unboxable) are written with the two boxes averaged; the rest are listed
-    for adjudication. No greying: test images stay as filmed."""
+def apply_double(data: Path, name: str, round_name: str, subs: tuple[str, str], match_iou: float = 0.5) -> dict:
+    """Test labels from two independent reviews: a robot is ground truth where both reviewers boxed it (same
+    colour, IoU >= `match_iou`; the two boxes are averaged). Boxes only one reviewer drew and positions either
+    reviewer could see but not box are greyed out of the test image, so a detector is neither rewarded nor
+    penalised there. Frames either reviewer skipped are left out."""
     root = data / "review" / name
     items = {it["id"]: it for it in json.loads((root / "items.json").read_text())}
     va, vb = (load_verdicts(root, s) for s in subs)
-    st = compare(items, va, vb, agree_iou)
-    written = []
-    for iid, verdict in st["per_image"].items():
-        if verdict != "agree" or va[iid].get("missed") or vb[iid].get("missed"):
+    st = compare(items, va, vb)
+    st.pop("per_image", None)
+    st.update(written=0, gt_boxes=0, ignored=0, skipped=0)
+    for iid in sorted(set(va) & set(vb)):
+        if va[iid].get("skip") or vb[iid].get("skip"):
+            st["skipped"] += 1
             continue
-        fa, _, _ = final_boxes(items[iid], va[iid])
-        fb, _, _ = final_boxes(items[iid], vb[iid])
-        m, _, _ = match_boxes(fa, fb)
         it = items[iid]
         w, h = it["size"]
-        boxes = [(fa[i][0], np.clip((fa[i][1] + fb[j][1]) / 2, 0, [w, h, w, h])) for i, j, _ in m]
-        yolo = [(c, (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h, (b[2] - b[0]) / w, (b[3] - b[1]) / h) for c, b in boxes]
+        fa, ga, _ = final_boxes(it, va[iid])
+        fb, gb, _ = final_boxes(it, vb[iid])
+        pairs, ua, ub = match_boxes(fa, fb, match_iou)
+        gt = [(fa[i][0], np.clip((fa[i][1] + fb[j][1]) / 2, 0, [w, h, w, h])) for i, j, _ in pairs if fa[i][0] == fb[j][0]]
+        ign = [fa[i][1] for i in ua] + [fb[j][1] for j in ub] + [fa[i][1] for i, j, _ in pairs if fa[i][0] != fb[j][0]]
+        ign += [g for g in ga + gb]
+        img = cv2.imread(str(data / it["path"]))
+        if ign:
+            mask = np.zeros((h, w), bool)
+            for b in ign:
+                x1, y1, x2, y2 = np.clip(np.round(b), 0, [w, h, w, h]).astype(int)
+                mask[y1:y2, x1:x2] = True
+            for _, b in gt:
+                x1, y1, x2, y2 = np.clip(np.round(b), 0, [w, h, w, h]).astype(int)
+                mask[y1:y2, x1:x2] = False
+            img[mask] = GREY
+        yolo = [(c, (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h, (b[2] - b[0]) / w, (b[3] - b[1]) / h) for c, b in gt]
         stem = f"{int(it['frame']):06d}"
         write_labels(label_dir(data, round_name) / it["match"] / f"{stem}.txt", yolo)
         dst = image_dir(data, round_name) / it["match"] / f"{stem}.jpg"
         dst.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(dst), cv2.imread(str(data / it["path"])), [cv2.IMWRITE_JPEG_QUALITY, 95])
-        written.append(iid)
-    st["written"] = len(written)
-    st["disagree"] = [i for i, v in st["per_image"].items() if i not in written and v != "skip"]
+        cv2.imwrite(str(dst), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        st["written"] += 1; st["gt_boxes"] += len(gt); st["ignored"] += len(ign)
     return st
