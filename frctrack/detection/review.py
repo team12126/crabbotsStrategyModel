@@ -144,7 +144,7 @@ def render(image: np.ndarray, robots: list[dict]) -> np.ndarray:
 
 
 def make_batch(data: Path, name: str, frames: list[tuple[str, int, str]], model, seed: int = 0,
-               seed_frac: float = SEED_FRAC, imgsz: int = 1280) -> Path:
+               seed_frac: float = SEED_FRAC, imgsz: int = 1280, extra_model=None) -> Path:
     """Candidates and review images for `frames` into data/review/<name>/ (see module docstring)."""
     from tqdm import tqdm
 
@@ -159,6 +159,8 @@ def make_batch(data: Path, name: str, frames: list[tuple[str, int, str]], model,
         dets = candidates(model, img, imgsz)
         robots = [{"cls": c, "conf": round(s, 3), "xyxy": [round(float(v), 1) for v in b]} for c, s, b in dets if c != BUMPER]
         bumpers = [{"conf": round(s, 3), "xyxy": [round(float(v), 1) for v in b]} for c, s, b in dets if c == BUMPER]
+        if extra_model is not None:
+            robots = add_other_candidates(extra_model, img, robots)
         robots.sort(key=lambda r: (r["xyxy"][0], r["xyxy"][1]))
         iid = len(items) + 1
         if rng.random() < seed_frac:
@@ -294,6 +296,10 @@ def apply(data: Path, name: str, round_name: str, bumper_conf: float = 0.3) -> d
     items = {it["id"]: it for it in json.loads((root / "items.json").read_text())}
     key = {int(k): v for k, v in json.loads((root / "key.json").read_text()).items()}
     verdicts = load_verdicts(root)
+    ex = root / "exclude_ids.txt"             # frames whose review is known to be unreliable: left out
+    if ex.exists():
+        for i in ex.read_text().split():
+            verdicts.pop(int(i), None)
     stats = {"reviewed": len(verdicts), "written": 0, "skipped": 0, "boxes": 0, "removed": 0, "recoloured": 0,
              "fixed": 0, "added": 0, "greyed": 0, "seeds": score_seeds(items, key, verdicts), "colour_conflicts": []}
     for iid, v in verdicts.items():
@@ -420,3 +426,41 @@ def apply_double(data: Path, name: str, round_name: str, subs: tuple[str, str], 
         cv2.imwrite(str(dst), img, [cv2.IMWRITE_JPEG_QUALITY, 95])
         st["written"] += 1; st["gt_boxes"] += len(gt); st["ignored"] += len(ign)
     return st
+
+
+def disagreement_pool(manifest, data: Path, main, other, exclude: set[str], n_pool: int, n_pick: int, seed: int = 0,
+                      other_conf: float = 0.7, main_conf: float = 0.3, per_match: int = 4,
+                      batch: int = 8) -> list[tuple[str, int, str]]:
+    """Frames where `other` (a YOLO model) confidently sees a robot that `main` has no box on: the main
+    model's blind spots. `n_pool` random in-play frames of non-excluded matches are scanned; the `n_pick`
+    frames with the most unmatched robots are returned [(match_key, frame_idx, path)]."""
+    from tqdm import tqdm
+
+    pool = pick_pool(manifest, n_pool, seed, {y: 1.0 for y in (2022, 2023, 2024, 2025, 2026)}, exclude, per_match=per_match)
+    scored = []
+    for i in tqdm(range(0, len(pool), batch), desc="scan for blind spots", unit="batch"):
+        chunk = pool[i:i + batch]
+        ims = [cv2.imread(str(data / p)) for _, _, p in chunk]
+        keep = [(c, im) for c, im in zip(chunk, ims) if im is not None]
+        if not keep:
+            continue
+        rm = main.predict([im for _, im in keep], imgsz=1280, conf=main_conf, agnostic_nms=True, verbose=False)
+        ro = other.predict([im for _, im in keep], imgsz=1280, conf=other_conf, agnostic_nms=True, verbose=False)
+        for (c, _), a, b in zip(keep, rm, ro):
+            A = [x for x, k in zip(a.boxes.xyxy.cpu().numpy(), a.boxes.cls.cpu().numpy()) if int(k) != BUMPER]
+            miss = sum(all(_iou(x, y) < 0.3 for y in A) for x, k in zip(b.boxes.xyxy.cpu().numpy(), b.boxes.cls.cpu().numpy())
+                       if int(k) != BUMPER)
+            if miss:
+                scored.append((miss, c))
+    scored.sort(key=lambda t: -t[0])
+    return [c for _, c in scored[:n_pick]]
+
+
+def add_other_candidates(model, image: np.ndarray, robots: list[dict], conf: float = 0.5, imgsz: int = 1280) -> list[dict]:
+    """Robot boxes of `model` (conf >= `conf`) that overlap no existing candidate: appended (reviewer fixes the fit)."""
+    r = model.predict(image, imgsz=imgsz, conf=conf, agnostic_nms=True, verbose=False)[0].boxes
+    out = list(robots)
+    for k, s, b in zip(r.cls.cpu().numpy(), r.conf.cpu().numpy(), r.xyxy.cpu().numpy()):
+        if int(k) != BUMPER and all(_iou(b, x["xyxy"]) < 0.3 for x in out):
+            out.append({"cls": int(k), "conf": round(float(s), 3), "xyxy": [round(float(v), 1) for v in b]})
+    return out

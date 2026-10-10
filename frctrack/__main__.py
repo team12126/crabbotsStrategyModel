@@ -292,7 +292,8 @@ def cmd_eval_detector(args) -> None:
 
     cfg = _setup(args)
     out = evaluate(cfg, Manifest(cfg.manifest_path), detector_weights(cfg, args.weights), args.rounds)
-    f = cfg.data / "models" / "detector" / args.weights / "heldout_metrics.json"
+    tag = "" if args.rounds == ["gold"] else "_" + "+".join(args.rounds)      # gold keeps its historical file name
+    f = cfg.data / "models" / "detector" / args.weights / f"heldout_metrics{tag}.json"
     f.write_text(json.dumps(out, indent=2))
     print(json.dumps(out, indent=2))
 
@@ -351,11 +352,19 @@ def cmd_review_batch(args) -> None:
     used: set[tuple[str, int]] = set()
     for f in (cfg.data / "review").glob("*/items.json"):          # never the same frame in two batches
         used |= {(it["match"], it["frame"]) for it in json.loads(f.read_text())}
-    frames = pick_pool(Manifest(cfg.manifest_path), args.n * 2, args.seed, weights, held,
-                       only=held if args.heldout else None, per_match=args.per_match)
-    frames = [f for f in frames if (f[0], f[1]) not in used][:args.n]
     model = YOLO(str(detector_weights(cfg, args.detector)))
-    root = make_batch(cfg.data, args.name, frames, model, args.seed, 0.0 if args.heldout else args.seed_frac)
+    other = YOLO(str(detector_weights(cfg, args.also))) if args.also else None
+    if args.also:        # the detector's blind spots: frames where the other model confidently sees more robots
+        from frctrack.detection.review import disagreement_pool
+
+        frames = disagreement_pool(Manifest(cfg.manifest_path), cfg.data, model, other, held, args.n * 12, args.n * 2,
+                                   args.seed, per_match=args.per_match)
+    else:
+        frames = pick_pool(Manifest(cfg.manifest_path), args.n * 2, args.seed, weights, held,
+                           only=held if args.heldout else None, per_match=args.per_match)
+    frames = [f for f in frames if (f[0], f[1]) not in used][:args.n]
+    root = make_batch(cfg.data, args.name, frames, model, args.seed, 0.0 if args.heldout else args.seed_frac,
+                      extra_model=other)
     print(f"{len(frames)} review images in {root / 'img'}")
 
 
@@ -1199,6 +1208,7 @@ def main(argv: list[str] | None = None) -> None:
     rb.add_argument("--detector", default=None)
     rb.add_argument("--seed-frac", type=float, default=0.1, help="images with a planted error (reviewer check)")
     rb.add_argument("--heldout", action="store_true", help="frames of held-out matches only (test labels)")
+    rb.add_argument("--also", default=None, help="second detector: use frames where it sees robots --detector misses")
     rb.set_defaults(func=cmd_review_batch)
     ra = sub.add_parser("review-apply", help="reviewed batches -> clean label round")
     ra.add_argument("--names", nargs="+", required=True)

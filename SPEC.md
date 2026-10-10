@@ -282,12 +282,12 @@ Current results (2026-10-09; held-out = `splits/heldout.yaml`, never trained on)
 | Area | Result |
 |---|---|
 | Harvest | 2,559 events / 220,587 matches crawled (2005–2026), 3,144 selected; harvest continues through YouTube bot-check cool-downs |
-| Detector (gold, held-out frames) | v2 (YOLO11s, hand labels ×8) mAP50 0.553 vs v1 0.457; YOLO11m 0.538 (not adopted); robot recall 0.73 at conf 0.1 |
+| Detector (reviewed test set `tT`: 103 held-out frames, 479 robots both reviewers boxed) | vC2 (YOLO11s fine-tuned from v2 on ~1,030 reviewed frames) mAP50 0.963 / mAP50-95 0.656, recall 0.87 and precision 0.94 at conf 0.5 (IoU 0.3); the previous v2 (auto + cylinder labels): mAP50 0.364, recall 0.49. **Adopted**, although the held-out identity benchmark reads 91.2% vs 93.1%: its ground truth was drawn from v2's own detections, so it cannot show robots v2 misses (right team among matched robots: 96.9% vs 96.0%) |
 | Calibration | leave-one-out field-position error median 6.4 cm, p90 41 cm (108 tag/landmark groups, 15 events) |
 | Auto calibration (keypoints v2) | 7/7 held-out events calibrated; field positions vs hand calibration median 0.19 m, p90 0.52 m (worst event median 0.50 m) |
 | Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
 | OCR v3 | val top-1 0.877 (1.000 at quality ≥ 0.2, 27% of reads); gold crops 0.709 |
-| Identity (held-out) | 93.1% of 306 hand-labelled robot boxes (7 matches) shown with the correct team; synthetic suite 0 swaps / 200 scenarios |
+| Identity (held-out) | v2 93.1% / vC2 91.2% of 306 hand-labelled robot boxes (7 matches) shown with the correct team (boxes drawn from v2's output: biased towards v2); synthetic suite 0 swaps / 200 scenarios |
 | Roles | 251 labelled windows / 17 matches, grouped CV macro-F1: v1 0.486, v2 0.646, v2 + IRL 0.691 (IRL kept) |
 | Live score | overlay read at 2 Hz; 2026ksla final 143–95 read vs TBA 145–96 (TBA adds post-match adjustments) |
 | Scoring attribution | 2026ksla: 89% of score increases credited to robots in their scoring zone |
