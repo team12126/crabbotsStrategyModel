@@ -501,3 +501,34 @@ def eval_recall(model, data: Path, round_name: str, confs=(0.3, 0.5), iou: float
             fp += len(hs) - len(used)
         out[str(cth)] = {"recall": tp / max(1, tp + fn), "precision": tp / max(1, tp + fp), "tp": tp, "fn": fn, "fp": fp}
     return out
+
+
+def augment_round(data: Path, round_name: str, model, conf: float = 0.5, imgsz: int = 1280, batch: int = 8) -> dict:
+    """Mined rounds only label robots the tracker followed; robots in picture-in-picture insets would be learned as
+    background. Add the detector's confident robot boxes that overlap no existing robot label (IoU < 0.3)."""
+    from frctrack.detection.dataset import read_labels
+
+    labs = sorted(label_dir(data, round_name).glob("*/*.txt"))
+    added = 0
+    for i in range(0, len(labs), batch):
+        chunk = labs[i:i + batch]
+        ims = [cv2.imread(str(image_dir(data, round_name) / f.parent.name / f"{f.stem}.jpg")) for f in chunk]
+        keep = [(f, im) for f, im in zip(chunk, ims) if im is not None]
+        if not keep:
+            continue
+        res = model.predict([im for _, im in keep], imgsz=imgsz, conf=conf, agnostic_nms=True, verbose=False)
+        for (f, im), r in zip(keep, res):
+            h, w = im.shape[:2]
+            lab = read_labels(f)
+            have = [np.array([(x - bw / 2) * w, (y - bh / 2) * h, (x + bw / 2) * w, (y + bh / 2) * h])
+                    for c, x, y, bw, bh in lab if c != BUMPER]
+            new = []
+            for k, b in zip(r.boxes.cls.cpu().numpy(), r.boxes.xyxy.cpu().numpy()):
+                if int(k) == BUMPER or any(_iou(b, g) >= 0.3 for g in have):
+                    continue
+                new.append((int(k), (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h, (b[2] - b[0]) / w, (b[3] - b[1]) / h))
+                have.append(b)
+            if new:
+                write_labels(f, lab + new)
+                added += len(new)
+    return {"round": round_name, "frames": len(labs), "added_robots": added}

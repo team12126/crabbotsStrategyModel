@@ -381,6 +381,16 @@ def cmd_eval_recall(args) -> None:
     print(json.dumps(res))
 
 
+def cmd_augment_round(args) -> None:
+    from ultralytics import YOLO
+
+    from frctrack.detection.review import augment_round
+    from frctrack.detection.train_detector import detector_weights
+
+    cfg = _setup(args)
+    print(json.dumps(augment_round(cfg.data, args.round, YOLO(str(detector_weights(cfg, args.detector))), args.conf)))
+
+
 def cmd_review_apply(args) -> None:
     from frctrack.detection.review import apply
 
@@ -1227,6 +1237,11 @@ def main(argv: list[str] | None = None) -> None:
     er.add_argument("--weights", required=True)
     er.add_argument("--round", default="tT")
     er.set_defaults(func=cmd_eval_recall)
+    ag = sub.add_parser("augment-round", help="add the detector's confident robots (insets) to a mined label round")
+    ag.add_argument("--round", required=True)
+    ag.add_argument("--detector", required=True)
+    ag.add_argument("--conf", type=float, default=0.5)
+    ag.set_defaults(func=cmd_augment_round)
     ra = sub.add_parser("review-apply", help="reviewed batches -> clean label round")
     ra.add_argument("--names", nargs="+", required=True)
     ra.add_argument("--round", required=True)
