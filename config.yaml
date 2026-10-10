@@ -59,7 +59,7 @@ calibration:
   field_margin_m: 0.5                # projected points further outside the field are rejected
 
 detection:
-  weights: vC2                       # data/models/detector/<weights>/best.pt used by run/autolabel
+  weights: vA0                       # data/models/detector/<weights>/best.pt used by run/autolabel
   model: yolo11s.pt                  # base checkpoint for training
   imgsz: 1280
   conf_low: 0.1
