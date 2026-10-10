@@ -284,6 +284,7 @@ Current results (2026-10-09; held-out = `splits/heldout.yaml`, never trained on)
 | Harvest | 2,559 events / 220,587 matches crawled (2005–2026), 3,144 selected; harvest continues through YouTube bot-check cool-downs |
 | Detector (gold, held-out frames) | v2 (YOLO11s, hand labels ×8) mAP50 0.553 vs v1 0.457; YOLO11m 0.538 (not adopted); robot recall 0.73 at conf 0.1 |
 | Calibration | leave-one-out field-position error median 6.4 cm, p90 41 cm (108 tag/landmark groups, 15 events) |
+| Auto calibration (keypoints v2) | 7/7 held-out events calibrated; field positions vs hand calibration median 0.19 m, p90 0.52 m (worst event median 0.50 m) |
 | Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
 | OCR v3 | val top-1 0.877 (1.000 at quality ≥ 0.2, 27% of reads); gold crops 0.709 |
 | Identity (held-out) | 93.1% of 306 hand-labelled robot boxes (7 matches) shown with the correct team; synthetic suite 0 swaps / 200 scenarios |

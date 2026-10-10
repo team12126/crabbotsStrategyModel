@@ -248,6 +248,14 @@ def compare(items: dict[int, dict], va: dict[int, dict], vb: dict[int, dict], ag
     return st
 
 
+def colour_red_fraction(image: np.ndarray, xyxy, band: float = 0.4) -> float | None:
+    """Red share of the saturated red/blue pixels in the lower `band` of a robot box (where bumpers are)."""
+    from frctrack.detection.infer import bumper_red_fraction
+
+    x1, y1, x2, y2 = (float(v) for v in xyxy)
+    return bumper_red_fraction(image, np.array([x1, y2 - band * (y2 - y1), x2, y2]), min_px=30)
+
+
 def load_verdicts(root: Path, sub: str = "verdicts") -> dict[int, dict]:
     out = {}
     for f in sorted((root / sub).glob("*.jsonl")):
@@ -287,7 +295,7 @@ def apply(data: Path, name: str, round_name: str, bumper_conf: float = 0.3) -> d
     key = {int(k): v for k, v in json.loads((root / "key.json").read_text()).items()}
     verdicts = load_verdicts(root)
     stats = {"reviewed": len(verdicts), "written": 0, "skipped": 0, "boxes": 0, "removed": 0, "recoloured": 0,
-             "fixed": 0, "added": 0, "greyed": 0, "seeds": score_seeds(items, key, verdicts)}
+             "fixed": 0, "added": 0, "greyed": 0, "seeds": score_seeds(items, key, verdicts), "colour_conflicts": []}
     for iid, v in verdicts.items():
         it = items.get(iid)
         if it is None or iid in key:
@@ -312,6 +320,10 @@ def apply(data: Path, name: str, round_name: str, bumper_conf: float = 0.3) -> d
                 x1, y1, x2, y2 = np.clip(np.round(b), 0, [w, h, w, h]).astype(int)
                 mask[y1:y2, x1:x2] = False
             img[mask] = GREY
+        for c, b in keep:                          # bumper pixels against the class: a second check on colour
+            rf = colour_red_fraction(img, b)
+            if rf is not None and ((c == RED and rf < 0.15) or (c == BLUE and rf > 0.85)):
+                stats["colour_conflicts"].append([iid, [round(float(v)) for v in b], c, round(rf, 2)])
         bumpers = [np.array(b["xyxy"]) for b in it["bumpers"] if b["conf"] >= bumper_conf and
                    any(_ioa(np.array(b["xyxy"]), rb) >= 0.6 for _, rb in keep)]
         boxes = [(c, b) for c, b in keep] + [(BUMPER, b) for b in bumpers]
