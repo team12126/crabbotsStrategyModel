@@ -368,6 +368,19 @@ def cmd_review_batch(args) -> None:
     print(f"{len(frames)} review images in {root / 'img'}")
 
 
+def cmd_eval_recall(args) -> None:
+    from ultralytics import YOLO
+
+    from frctrack.detection.review import eval_recall
+    from frctrack.detection.train_detector import detector_weights
+
+    cfg = _setup(args)
+    res = eval_recall(YOLO(str(detector_weights(cfg, args.weights))), cfg.data, args.round)
+    f = cfg.data / "models" / "detector" / args.weights / f"recall_{args.round}.json"
+    f.write_text(json.dumps(res, indent=2))
+    print(json.dumps(res))
+
+
 def cmd_review_apply(args) -> None:
     from frctrack.detection.review import apply
 
@@ -1210,6 +1223,10 @@ def main(argv: list[str] | None = None) -> None:
     rb.add_argument("--heldout", action="store_true", help="frames of held-out matches only (test labels)")
     rb.add_argument("--also", default=None, help="second detector: use frames where it sees robots --detector misses")
     rb.set_defaults(func=cmd_review_batch)
+    er = sub.add_parser("eval-recall", help="robot recall/precision on a reviewed round (IoU-tolerant)")
+    er.add_argument("--weights", required=True)
+    er.add_argument("--round", default="tT")
+    er.set_defaults(func=cmd_eval_recall)
     ra = sub.add_parser("review-apply", help="reviewed batches -> clean label round")
     ra.add_argument("--names", nargs="+", required=True)
     ra.add_argument("--round", required=True)

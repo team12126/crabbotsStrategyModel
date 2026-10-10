@@ -464,3 +464,40 @@ def add_other_candidates(model, image: np.ndarray, robots: list[dict], conf: flo
         if int(k) != BUMPER and all(_iou(b, x["xyxy"]) < 0.3 for x in out):
             out.append({"cls": int(k), "conf": round(float(s), 3), "xyxy": [round(float(v), 1) for v in b]})
     return out
+
+
+def eval_recall(model, data: Path, round_name: str, confs=(0.3, 0.5), iou: float = 0.3, imgsz: int = 1280) -> dict:
+    """Robot recall / precision of a YOLO `model` on a reviewed round (its images carry greyed-out disputed
+    robots), IoU-tolerant so tighter or looser box conventions are not penalised: {conf: {recall, precision}}."""
+    labs = sorted(label_dir(data, round_name).glob("*/*.txt"))
+    ims, gts = [], []
+    for f in labs:
+        im = cv2.imread(str(image_dir(data, round_name) / f.parent.name / f"{f.stem}.jpg"))
+        if im is None:
+            continue
+        h, w = im.shape[:2]
+        from frctrack.detection.dataset import read_labels
+
+        gts.append([np.array([(x - bw / 2) * w, (y - bh / 2) * h, (x + bw / 2) * w, (y + bh / 2) * h])
+                    for c, x, y, bw, bh in read_labels(f) if c != BUMPER])
+        ims.append(im)
+    preds = []
+    for i in range(0, len(ims), 6):
+        for r in model.predict(ims[i:i + 6], imgsz=imgsz, conf=min(confs), agnostic_nms=True, verbose=False):
+            preds.append([(float(s), b) for k, s, b in zip(r.boxes.cls.cpu().numpy(), r.boxes.conf.cpu().numpy(),
+                                                           r.boxes.xyxy.cpu().numpy()) if int(k) != BUMPER])
+    out = {}
+    for cth in confs:
+        tp = fp = fn = 0
+        for dets, gt in zip(preds, gts):
+            hs = [b for s, b in dets if s >= cth]
+            used = set()
+            for g in gt:
+                best = max(((_iou(g, h), j) for j, h in enumerate(hs) if j not in used), default=(0.0, -1))
+                if best[0] >= iou:
+                    tp += 1; used.add(best[1])
+                else:
+                    fn += 1
+            fp += len(hs) - len(used)
+        out[str(cth)] = {"recall": tp / max(1, tp + fn), "precision": tp / max(1, tp + fp), "tp": tp, "fn": fn, "fp": fp}
+    return out
