@@ -40,6 +40,9 @@ class Track:
     reacquired_t: float = -math.inf       # last time the track was moved onto an unclaimed robot
     released: bool = False                # duplicate of another track: coasts until re-acquired
     jumped: bool = False                  # this step's measurement was far from the prediction
+    origin: np.ndarray | None = None      # first matched position
+    max_disp: float = 0.0                 # furthest it has been from `origin`: > 0 for a robot that has driven
+    last_box: np.ndarray | None = None    # image box of its last matched detection
 
     @property
     def pos(self) -> np.ndarray:
@@ -117,6 +120,12 @@ class Tracker:
                             dets, meas, t)
             self._release_duplicates(alliance, t)
         return self.tracks
+
+    def moved_boxes(self, t: float, horizon_s: float, min_move: float) -> list[np.ndarray]:
+        """Image boxes where tracks that have driven at least `min_move` were last matched within `horizon_s`:
+        robots, not field structures (those never move), so the static filter must not drop detections there."""
+        return [tr.last_box for tr in self.tracks if tr.born and tr.last_box is not None
+                and tr.max_disp >= min_move and t - tr.last_matched_t <= horizon_s]
 
     def _release_duplicates(self, alliance: str, t: float) -> None:
         """Two tracks following one robot (after an occlusion or contact) take turns on its detections.
@@ -196,6 +205,9 @@ class Tracker:
         tr.is_coasting = False
         tr.last_matched_t = t
         tr.last_matched_z = z.copy()
+        tr.origin = z.copy() if tr.origin is None else tr.origin
+        tr.max_disp = max(tr.max_disp, float(np.linalg.norm(z - tr.origin)))
+        tr.last_box = det.xyxy.copy()
         tr.det = det
         tr.hits += 1
         if det.embedding is not None and not ambiguous:

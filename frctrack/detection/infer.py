@@ -89,7 +89,9 @@ class StaticFilter:
         self.history: deque = deque()          # (t, [boxes])
         self._last = -1e9
 
-    def __call__(self, t: float, dets: list[Detection], cut: bool = False) -> list[Detection]:
+    def __call__(self, t: float, dets: list[Detection], cut: bool = False,
+                 protect: list[np.ndarray] | None = None) -> list[Detection]:
+        """`protect`: boxes of robots known to have moved (tracker): detections on them are kept even when static."""
         if cut:
             self.history.clear()
         while self.history and t - self.history[0][0] > self.window_s:
@@ -105,7 +107,7 @@ class StaticFilter:
                 keep = []
                 for i, d in enumerate(dets):
                     hits = len(np.unique(ent[iou[i] > self.iou]))      # history entries with a match
-                    if hits < self.frac * n:
+                    if hits < self.frac * n or (protect and any(_iou(d.xyxy, q) >= 0.5 for q in protect)):
                         keep.append(d)
         if t - self._last >= self.every_s:
             self.history.append((t, [d.xyxy.copy() for d in dets]))

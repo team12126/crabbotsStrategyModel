@@ -128,18 +128,25 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     margin = cfg.calibration.field_margin_m
     # One folder per run: OCR labels reference crops by path, so earlier runs' crops are never touched.
     crops_dir = cfg.data / "crops" / match_key[:4] / match_key / time.strftime("%Y%m%d-%H%M%S")
-    rows, crop_rows, calib_rows = [], [], []
+    rows, crop_rows, calib_rows, funnel_rows = [], [], [], []
     tl_born, tl_matched, tl_pos, tl_reacq, tl_jump, tl_reads = [], [], [], [], [], []
     meas_z, meas_R, times = [], [], []
     calib_ok = 0
     for frames in _batches(reader):
         for frame, dets in zip(frames, detector([f.image for f in frames])):
             r = len(times)
+            hi = cfg.detection.conf_high
+            fun = {"frame": frame.idx, "raw": sum(d.conf >= hi for d in dets)}
             dets = [d for d in dets if not in_masks(d.xyxy, reader.size, season.overlay_masks)]
+            fun["masks"] = sum(d.conf >= hi for d in dets)
             for d in dets:
                 d.embedding = hsv_embedding(frame.image, d.xyxy, d.bumper_xyxy)
             cut = cuts(frame.image)
-            dets = static(frame.t_s, dets, cut)
+            protect = tracker.moved_boxes(frame.t_s, cfg.tracking.static_protect_s,
+                                         cfg.tracking.static_protect_m if calibrator is not None else 40.0)
+            dets = static(frame.t_s, dets, cut, protect=protect)
+            fun["static"] = sum(d.conf >= hi for d in dets)
+            fun["no_alliance"] = sum(d.conf >= hi and d.alliance is None for d in dets)
             calib = None
             if calibrator is None:
                 measure = lambda d: (d.ground_px, R_px)  # noqa: E731
@@ -149,7 +156,10 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
                 measure = _field_measure(calib, field, sc.meas_sigma, margin) if calib.valid else None
                 if calib.valid and (cut or r % cfg.calibration.fixed_every_n == 0):
                     calib_rows.append({"frame": frame.idx, "ref": calib.ref.name, "M": calib.floor.M.round(6).tolist()})
+            fun["in_field"] = sum(d.conf >= hi and (measure is None or measure(d) is not None) for d in dets) if measure is not None else 0
             tracks = tracker.step(frame.t_s, dets, measure)
+            fun["matched"] = sum(1 for tr in tracks if tr.det is not None and not tr.det.followed)
+            funnel_rows.append(fun)
             if follower is not None and measure is not None:
                 # Keep a box on robots the detector missed: their last detected appearance, found again.
                 if cut:
@@ -268,6 +278,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
         "registrations": calib_rows}, indent=1))
     if crop_rows:
         pd.DataFrame(crop_rows).to_parquet(out_dir / "crops.parquet", index=False)
+    if funnel_rows:                                   # detections left after each stage, per frame (diagnostics)
+        pd.DataFrame(funnel_rows).to_parquet(out_dir / "funnel.parquet", index=False)
     meta = {"match_key": match_key, "video": str(video), "space": space, "clock": clock.__dict__, "frames": F,
             "fps": reader.out_fps, "calibrated_frac": round(calib_ok / F, 3) if calibrator else None,
             "schedule": {"red": list(schedule.red), "blue": list(schedule.blue)},

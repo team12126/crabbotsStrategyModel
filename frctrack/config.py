@@ -170,6 +170,8 @@ class TrackingConfig:
     mahalanobis_gate: float = 9.21
     conf_high: float = 0.5
     init_conf: float = 0.6
+    static_protect_m: float = 1.0     # a track that has driven this far (m) is a robot: the static filter keeps its detections
+    static_protect_s: float = 10.0    # ... for this long after its last match
     w_dist: float = 1.0
     w_app: float = 0.5
     embed_ema: float = 0.9
