@@ -21,6 +21,11 @@ def detector_weights(cfg: Config, name: str | None = None) -> Path:
     return cfg.data / "models" / "detector" / (name or cfg.detection.weights) / "best.pt"
 
 
+def detector_weight_list(cfg: Config, name: str | None = None) -> list[Path]:
+    """`vM1+vA0` -> the weights of each model: the detector fuses their boxes (see detection.infer.Detector)."""
+    return [detector_weights(cfg, n) for n in (name or cfg.detection.weights).split("+")]
+
+
 def train(cfg: Config, manifest, stage: str, rounds: list[str], epochs: int | None = None,
           init: Path | None = None, name: str | None = None) -> dict:
     """Train a detector stage on label rounds. `init` overrides the starting weights; `name` the output

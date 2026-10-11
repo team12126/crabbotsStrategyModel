@@ -80,3 +80,15 @@ def test_apply_double_keeps_agreed_and_greys_disputed(tmp_path):
     img = cv2.imread(str(tmp_path / "labels/detect/tX_images/m1/000010.jpg"))
     assert abs(int(img[530, 1030, 0]) - GREY) < 6               # robot only reviewer b added: ignored
     assert abs(int(img[150, 750, 0]) - GREY) < 6                # robot 3, bad for b only: ignored
+
+
+def test_fuse_boxes_scores_agreement_higher():
+    from frctrack.detection.infer import fuse_boxes
+
+    a = (np.array([[100, 100, 200, 200.0], [500, 100, 600, 200.0]]), np.array([0.9, 0.8]), np.array([0, 2]))
+    b = (np.array([[104, 100, 204, 200.0], [300, 300, 380, 380.0]]), np.array([0.7, 0.6]), np.array([0, 1]))
+    xy, cf, cl = fuse_boxes([a, b])
+    robots = sorted(zip(cf[cl != 2], xy[cl != 2][:, 0]), reverse=True)
+    assert abs(robots[0][0] - 0.8) < 1e-6 and 100 < robots[0][1] < 104     # both models: (0.9 + 0.7) / 2, box in between
+    assert abs(robots[1][0] - 0.3) < 1e-6                                    # only model b: 0.6 / 2
+    assert list(cl[cl == 2]) == [2] and abs(cf[cl == 2][0] - 0.4) < 1e-6    # the bumper only model a saw
