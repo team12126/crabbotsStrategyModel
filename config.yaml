@@ -59,11 +59,11 @@ calibration:
   field_margin_m: 0.5                # projected points further outside the field are rejected
 
 detection:
-  weights: vM1                       # data/models/detector/<weights>/best.pt used by run/autolabel
+  weights: vM1+vA0                       # data/models/detector/<weights>/best.pt used by run/autolabel
   model: yolo11s.pt                  # base checkpoint for training
   imgsz: 1280
   conf_low: 0.1
-  conf_high: 0.5
+  conf_high: 0.3                     # fused scores (mean over models): 0.3 = best precision/recall trade on reviewed test frames
   alliance_min_p: 0.8
   tta: false                         # test-time augmentation (flips/scales) in `run`: higher recall, ~2x slower
   static_window_s: 30.0              # detections fixed in the image this long are dropped (field structures; 30 s keeps parked/climbing robots; held-out: = or better than 10 s, off is worse)
@@ -77,7 +77,7 @@ tracking:
   field:  {max_speed: 5.0, gate_margin: 0.5, q_accel: 4.0, birth_min_sep: 0.6, ambiguity_radius: 1.5, meas_sigma: 4.0, jump: 0.5}
   pixel:  {max_speed: 900.0, gate_margin: 40.0, q_accel: 2000.0, birth_min_sep: 15.0, ambiguity_radius: 60.0, meas_sigma: 4.0, jump: 40.0}
   mahalanobis_gate: 9.21            # chi2(2 dof, 0.99)
-  conf_high: 0.5
+  conf_high: 0.3                     # fused scores (mean over models): 0.3 = best precision/recall trade on reviewed test frames
   init_conf: 0.6
   w_dist: 1.0
   w_app: 0.5
