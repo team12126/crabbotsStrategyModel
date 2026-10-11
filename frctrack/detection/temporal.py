@@ -130,7 +130,8 @@ def mine_video(video: Path, detector, usable, out_round: str, data: Path, match_
 
 def mine_confirmed(run_dir: Path, video: Path, regions: dict[str, np.ndarray], out_round: str, data: Path,
                    per_match: int = 40, min_gap_s: float = 1.0, fill: int = 114, min_conf: float = 0.3,
-                   max_overlap: float = 0.5, max_interp_s: float = 0.4, max_interp: int = 3) -> int:
+                   max_overlap: float = 0.5, max_interp_s: float = 0.4, max_interp: int = 3,
+                   avoid: frozenset[int] = frozenset()) -> int:
     """Training frames from a finished run: frames where all six robots are matched to detections
     (so the label set is complete). Each matched detection - including low-confidence ones the
     tracker confirmed by physics and identity - becomes a robot box of its track's alliance, with its
@@ -181,6 +182,9 @@ def mine_confirmed(run_dir: Path, video: Path, regions: dict[str, np.ndarray], o
         if all(_iou(B[i], B[j]) <= max_overlap for i in range(6) for j in range(i + 1, 6)):
             ok.append(f)
     complete = np.array(ok, int)
+    if avoid:                                        # frames of this match already labelled in an earlier round
+        av = np.array(sorted(avoid))
+        complete = np.array([f for f in complete if np.abs(av - f).min() >= min_gap_s * fps], int)
     picked, last = [], -1e9
     for f in complete:                               # spread in time
         if f - last >= min_gap_s * fps:

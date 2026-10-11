@@ -412,7 +412,11 @@ def cmd_mine_tracks(args) -> None:
             print(f"skip held-out {run.name}")
             continue
         regions = {r.name: r.region for r in load_references(cfg.data, run.name.split("_")[0])}
-        n = mine_confirmed(run, Path(kept_video(cfg.data, run.name)), regions, args.round, cfg.data, args.per_match)
+        avoid = frozenset(int(f.stem) for d in (cfg.data / "labels" / "detect").glob("rM*") if d.is_dir()
+                          and d.name != args.round and not d.name.endswith("_images")
+                          for f in (d / run.name).glob("*.txt"))
+        n = mine_confirmed(run, Path(kept_video(cfg.data, run.name)), regions, args.round, cfg.data, args.per_match,
+                           avoid=avoid)
         print(f"{run.name}: {n} frames")
 
 
