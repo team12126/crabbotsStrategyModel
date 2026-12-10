@@ -166,5 +166,7 @@ def test_main_view_bottom_is_the_panel_seam_below_the_field_points():
     img[470:] = 200                                                  # inset panels below the main view
     assert main_view_bottom(img, 350.0) == pytest.approx(470, abs=2)
     assert main_view_bottom(img, 600.0) is None                      # field points below: a full-frame view
+    img[496:] = 60                                                   # a border strip, then the panels
+    assert main_view_bottom(img, 350.0) == pytest.approx(470, abs=2)
     img[470:] = 90
     assert main_view_bottom(img, 350.0) is None                      # no seam to read

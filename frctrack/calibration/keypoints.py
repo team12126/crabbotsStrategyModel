@@ -127,7 +127,13 @@ def main_view_bottom(image: np.ndarray, lowest_point: float, min_frac: float = 0
     if hi <= lo:
         return None
     y = lo + int(np.argmax(step[lo:hi + 1]))
-    return float(y) if step[y] >= min_frac else None
+    if step[y] < min_frac:
+        return None
+    first = max(lo, y - 30)                          # panels split by a border strip: the view ends at its top
+    above = step[first:max(first, y - 17)]
+    if len(above) and above.max() >= 0.8 * step[y]:
+        y = first + int(np.argmax(above))
+    return float(y)
 
 
 def fit_from_keypoints(points: dict[str, np.ndarray], field: Field, size: tuple[int, int],
