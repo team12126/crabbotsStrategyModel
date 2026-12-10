@@ -30,4 +30,5 @@ dependencies = [
 include = ["frctrack*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "app"]
+pythonpath = ["."]

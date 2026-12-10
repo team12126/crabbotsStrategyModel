@@ -141,9 +141,12 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     tl_born, tl_matched, tl_pos, tl_reacq, tl_jump, tl_reads = [], [], [], [], [], []
     meas_z, meas_R, times = [], [], []
     calib_ok = 0
+    expected = max(1, round((clock.end_s + 1.0 - max(0.0, clock.auto_start_s - 1.0)) * reader.out_fps))
     for frames in _batches(reader):
         for frame, dets in zip(frames, detector([f.image for f in frames])):
             r = len(times)
+            if r % 100 == 0:
+                log.info("progress %d/%d", r, expected)      # the app's progress bar reads this line
             hi = cfg.detection.conf_high
             fun = {"frame": frame.idx, "raw": sum(d.conf >= hi for d in dets)}
             cut = cuts(frame.image)

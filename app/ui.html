@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crabbots Scout</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Crect x='8' y='8' width='16' height='16' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+/* Black and white only. Boxes with hairline borders, small capitals for labels, monospace for data. */
+:root {
+  color-scheme: dark;
+  --bg: #000; --box: #070707; --raise: #111; --line: #262626; --line2: #4a4a4a; --ink: #f2f2f2; --mid: #b4b4b4; --dim: #777;
+  --sans: "Segoe UI", system-ui, sans-serif; --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.45 var(--sans); }
+body { display: grid; grid-template-rows: 44px 1fr 24px; overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 1px solid var(--line2); padding: 5px 12px; cursor: pointer; letter-spacing: .06em;
+  text-transform: uppercase; font-size: 11px; white-space: nowrap; }
+button:hover { border-color: var(--ink); }
+button.primary { background: var(--ink); color: #000; border-color: var(--ink); font-weight: 600; }
+button.primary:hover { background: #cfcfcf; }
+button:disabled { opacity: .35; cursor: default; border-color: var(--line2); }
+button:focus-visible, input:focus-visible, .row:focus-visible, nav a:focus-visible { outline: 1px solid var(--ink); outline-offset: 1px; }
+input[type=text] { background: var(--bg); border: 1px solid var(--line2); padding: 5px 9px; width: 100%; }
+input[type=text]::placeholder { color: var(--dim); }
+input[type=checkbox] { appearance: none; width: 13px; height: 13px; border: 1px solid var(--line2); background: var(--bg);
+  vertical-align: -2px; cursor: pointer; }
+input[type=checkbox]:checked { background: var(--ink); border-color: var(--ink); box-shadow: inset 0 0 0 2px #000; }
+input[type=checkbox]:disabled { opacity: .25; cursor: default; }
+label { cursor: pointer; }
+
+header { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); background: var(--box); }
+.brand { display: flex; align-items: center; gap: 9px; padding: 0 18px; border-right: 1px solid var(--line);
+  font-weight: 700; letter-spacing: .22em; font-size: 12px; }
+.brand i { width: 10px; height: 10px; border: 2px solid var(--ink); display: inline-block; }
+nav { display: flex; }
+nav a { display: flex; align-items: center; padding: 0 20px; color: var(--dim); text-decoration: none; font-size: 11px;
+  letter-spacing: .16em; border-right: 1px solid var(--line); border-bottom: 2px solid transparent; }
+nav a:hover { color: var(--ink); }
+nav a.on { color: var(--ink); background: var(--raise); border-bottom-color: var(--ink); }
+nav a b { margin-left: 8px; font: 600 10px var(--mono); border: 1px solid var(--line2); padding: 0 5px; }
+.top-right { margin-left: auto; display: flex; align-items: center; padding: 0 16px; gap: 18px; font: 11px var(--mono); color: var(--mid); }
+footer { display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-top: 1px solid var(--line);
+  font: 10px var(--mono); color: var(--dim); letter-spacing: .06em; background: var(--box); white-space: nowrap; overflow: hidden; }
+
+main { min-height: 0; padding: 10px; }
+.page { display: none; height: 100%; min-height: 0; gap: 10px; }
+.page.on { display: grid; }
+.box { border: 1px solid var(--line); background: var(--box); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.box > h2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 4px 12px;
+  border-bottom: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--mid); }
+.box > h2 span.n { font: 10px var(--mono); color: var(--dim); letter-spacing: .04em; }
+.body { padding: 12px; }
+.scroll { overflow: auto; min-height: 0; flex: 1; }
+.pad { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #2c2c2c; border: 2px solid var(--box); }
+
+table { width: 100%; border-collapse: collapse; }
+th { position: sticky; top: 0; background: var(--box); text-align: left; font-size: 10px; font-weight: 600; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--dim); padding: 7px 12px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 12px; border-bottom: 1px solid #161616; vertical-align: middle; }
+tbody tr:hover { background: var(--raise); }
+td.mono, .mono { font-family: var(--mono); font-size: 12px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.dim { color: var(--dim); } .mid { color: var(--mid); }
+.team { display: inline-block; min-width: 46px; text-align: center; font: 600 12px var(--mono); padding: 1px 6px; margin-right: 4px;
+  border: 1px solid var(--line2); cursor: pointer; }
+.team.red { background: var(--ink); color: #000; border-color: var(--ink); }
+.team:hover { outline: 1px solid var(--mid); outline-offset: 1px; }
+.tag { display: inline-block; font: 10px var(--mono); letter-spacing: .1em; border: 1px solid var(--line2); padding: 1px 6px; color: var(--mid); }
+.tag.solid { background: var(--ink); color: #000; border-color: var(--ink); font-weight: 600; }
+.tag.off { border-style: dashed; color: var(--dim); }
+.row { display: block; width: 100%; padding: 8px 12px; border-bottom: 1px solid #161616; cursor: pointer; border-left: 2px solid transparent; }
+.row:hover { background: var(--raise); }
+.row.on { background: var(--raise); border-left-color: var(--ink); }
+.row .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.row .top .tag { flex: none; }
+.row .sub { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.empty { padding: 28px 18px; color: var(--dim); text-align: center; }
+.seg { display: inline-flex; } .seg button { border-right-width: 0; } .seg button:last-child { border-right-width: 1px; }
+.seg button.on { background: var(--ink); color: #000; border-color: var(--ink); font-weight: 600; }
+.bar { height: 6px; border: 1px solid var(--line2); width: 100%; min-width: 120px; }
+.bar i { display: block; height: 100%; background: var(--ink); }
+
+/* Home */
+#home { grid-template-rows: auto auto 1fr; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.stat { border: 1px solid var(--line); background: var(--box); padding: 12px 14px; }
+.stat small { display: block; font-size: 10px; letter-spacing: .18em; color: var(--dim); text-transform: uppercase; }
+.stat strong { display: block; font: 300 34px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+.two { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); }
+.step { padding: 14px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.step:last-child { border-right: 0; }
+.step em { font: 600 11px var(--mono); border: 1px solid var(--line2); padding: 0 7px; font-style: normal; }
+.step h3 { font-size: 14px; font-weight: 600; } .step p { color: var(--mid); flex: 1; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 5px 18px; font-size: 12px; }
+.kv dt { color: var(--dim); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; padding-top: 2px; }
+.kv dd { font-family: var(--mono); text-align: right; overflow-wrap: anywhere; }
+
+/* Matches */
+#matches { grid-template-columns: 300px 1fr; }
+.runbar { display: flex; align-items: center; gap: 18px; padding: 9px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.runbar .spacer { flex: 1; }
+
+/* Queue */
+#queue { grid-template-rows: 1fr 240px; }
+pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; }
+
+/* Results and Teams */
+#results, #teams { grid-template-columns: 270px 1fr; }
+.detail { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 0; min-width: 0; }
+[hidden] { display: none !important; }
+.headline { display: flex; flex-direction: row; align-items: center; gap: 22px; padding: 10px 14px; flex-wrap: wrap; }
+.headline h1 { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
+.headline .vs { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .16em; color: var(--dim); }
+.headline .actions { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+.view { min-height: 0; position: relative; display: flex; }
+.view video, .view iframe { width: 100%; height: 100%; border: 0; background: #000; }
+.view .empty { margin: auto; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.summary { max-height: 214px; }
+
+/* The field map */
+.mapwrap { display: grid; grid-template-columns: 1fr 250px; width: 100%; height: 100%; min-height: 0; }
+.mapcol { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.tools { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.tools label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mid); display: flex; gap: 6px; align-items: center; }
+.canvasbox { flex: 1; min-height: 0; padding: 10px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.maplists { border-left: 1px solid var(--line); overflow: auto; }
+.maplists h4 { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); padding: 9px 12px 5px; }
+.maplists div.item { display: flex; justify-content: space-between; gap: 8px; padding: 3px 12px; font: 12px var(--mono); }
+.maplists p { padding: 2px 12px 6px; color: var(--dim); font-size: 11px; }
+
+/* Guide */
+#guide { grid-template-columns: 1fr 1fr 1fr; align-content: start; overflow: auto; }
+#guide .body p { margin-bottom: 10px; color: var(--mid); } #guide .body b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i></i>CRABBOTS SCOUT</div>
+  <nav>
+    <a href="#home" data-tab="home">HOME</a>
+    <a href="#matches" data-tab="matches">MATCHES</a>
+    <a href="#queue" data-tab="queue">QUEUE<b id="qcount" hidden></b></a>
+    <a href="#results" data-tab="results">RESULTS</a>
+    <a href="#teams" data-tab="teams">TEAMS</a>
+    <a href="#guide" data-tab="guide">GUIDE</a>
+  </nav>
+  <div class="top-right"><span id="status">IDLE</span><span id="gpu"></span></div>
+</header>
+
+<main>
+  <section class="page" id="home">
+    <div class="stats">
+      <div class="stat"><small>Matches processed</small><strong id="s-matches">–</strong></div>
+      <div class="stat"><small>Events with results</small><strong id="s-events">–</strong></div>
+      <div class="stat"><small>Teams seen</small><strong id="s-teams">–</strong></div>
+      <div class="stat"><small>Event cameras set up</small><strong id="s-cameras">–</strong></div>
+    </div>
+    <div class="two">
+      <div class="box"><h2>Start here</h2>
+        <div class="steps">
+          <div class="step"><em>1</em><h3>Choose matches</h3><p>Pick a season and an event, then tick the matches you want.</p>
+            <button class="primary" data-go="matches">Choose matches</button></div>
+          <div class="step"><em>2</em><h3>Let it process</h3><p>Videos are downloaded and tracked one at a time. Leave the app open.</p>
+            <button data-go="queue">Open queue</button></div>
+          <div class="step"><em>3</em><h3>Review</h3><p>Watch the annotated video or 3D replay, and see where each team drives.</p>
+            <button data-go="results">Open results</button></div>
+        </div>
+      </div>
+      <div class="box"><h2>System</h2><div class="body"><dl class="kv">
+        <dt>Queue</dt><dd id="h-queue">idle</dd><dt>Graphics card</dt><dd id="h-gpu">–</dd>
+        <dt>Free space</dt><dd id="h-disk">–</dd><dt>Data folder</dt><dd id="h-data">–</dd></dl></div></div>
+    </div>
+    <div class="box"><h2>Recent results</h2><div class="scroll"><table>
+      <thead><tr><th>Match</th><th>Event</th><th>Red</th><th>Blue</th><th>Processed</th><th></th></tr></thead>
+      <tbody id="recent"></tbody></table></div></div>
+  </section>
+
+  <section class="page" id="matches">
+    <div class="box"><h2>Events <span class="n" id="ev-n"></span></h2>
+      <div class="pad"><span class="seg" id="season-m"></span></div>
+      <div class="pad"><input type="text" id="ev-q" placeholder="Search name or code"></div>
+      <div class="scroll" id="events"></div></div>
+    <div class="box"><h2><span id="m-title">Matches</span><span class="n" id="m-n"></span></h2>
+      <div class="pad"><input type="text" id="m-q" placeholder="Show only matches with team number…"></div>
+      <div class="scroll"><table>
+        <thead><tr><th style="width:36px"><input type="checkbox" id="m-all" aria-label="Select all"></th><th>Match</th><th>Red</th><th>Blue</th><th>Video</th><th>Status</th></tr></thead>
+        <tbody id="mlist"></tbody></table></div>
+      <div class="runbar">
+        <span class="mono" id="m-sel">0 SELECTED</span>
+        <label title="Checks every frame several ways. About twice as slow; fewer wrong team numbers."><input type="checkbox" id="o-thorough" checked> Thorough pass (slower, more accurate)</label>
+        <label><input type="checkbox" id="o-video" checked> Annotated video</label>
+        <span class="spacer"></span><span class="mono dim" id="m-eta"></span>
+        <button class="primary" id="m-run" disabled>Process</button>
+      </div></div>
+  </section>
+
+  <section class="page" id="queue">
+    <div class="box"><h2>Queue <span><button id="q-clear">Clear finished</button></span></h2><div class="scroll"><table>
+      <thead><tr><th>Match</th><th>Event</th><th>State</th><th style="width:28%">Progress</th><th class="num">Time left</th><th></th></tr></thead>
+      <tbody id="qlist"></tbody></table></div></div>
+    <div class="box"><h2>Log <span class="n" id="log-name"></span></h2><div class="scroll"><pre id="log">Press LOG on a job to see what it is doing.</pre></div></div>
+  </section>
+
+  <section class="page" id="results">
+    <div class="box"><h2>Processed matches <span class="n" id="r-n"></span></h2>
+      <div class="pad"><input type="text" id="r-q" placeholder="Search match, event or team"></div>
+      <div class="scroll" id="rlist"></div></div>
+    <div class="detail" id="r-detail">
+      <div class="box headline" id="r-head"><span class="dim">Choose a match on the left.</span></div>
+      <div class="box view" id="r-view"></div>
+      <div class="box summary" id="r-summary" hidden><div class="scroll"><table>
+        <thead><tr><th>Team</th><th>Alliance</th><th class="num">Followed</th><th class="num" title="Counts only the time the robot was followed, so the true distance is larger">Driven while followed</th><th class="num">Fast driving speed</th><th></th></tr></thead>
+        <tbody id="r-teams"></tbody></table></div></div>
+    </div>
+  </section>
+
+  <section class="page" id="teams">
+    <div class="box"><h2>Teams <span class="n" id="t-n"></span></h2>
+      <div class="pad"><span class="seg" id="season-t"></span></div>
+      <div class="pad"><input type="text" id="t-q" placeholder="Search team number"></div>
+      <div class="scroll" id="tlist"></div></div>
+    <div class="detail" style="grid-template-rows:auto 1fr">
+      <div class="box headline" id="t-head"><span class="dim">Choose a team on the left.</span></div>
+      <div class="box view" id="t-view"></div>
+    </div>
+  </section>
+
+  <section class="page" id="guide">
+    <div class="box"><h2>How to use it</h2><div class="body">
+      <p><b>Matches.</b> Pick a season, then an event. Tick matches and press Process. A match needs a video: it is downloaded if it is not on this computer.</p>
+      <p><b>Queue.</b> One match runs at a time. Count on 10 to 20 minutes per match with the thorough pass, about half that without.</p>
+      <p><b>Results.</b> Three views of a match: the annotated video, a 3D replay of the field, and a map of where each robot went.</p>
+      <p><b>Teams.</b> Everything processed for one team, drawn as if it always played from the left side, so matches can be compared.</p>
+    </div></div>
+    <div class="box"><h2>Reading the map</h2><div class="body">
+      <p><b>Brightness</b> is time spent: the whiter the area, the longer the robot was there.</p>
+      <p><b>Numbered squares</b> are favourite spots, where it stays put the longest.</p>
+      <p><b>Solid arrows (D)</b> are drives it repeated at least twice. <b>Dashed arrows (A)</b> are autonomous routines.</p>
+      <p>With few processed matches these are anecdotes. Process several matches of a team before judging its habits.</p>
+    </div></div>
+    <div class="box"><h2>What it cannot do</h2><div class="body">
+      <p>It is not live. It works on recorded video.</p>
+      <p>A robot outside the main camera picture has no position. Robots can be missed at the far ends and in pile-ups.</p>
+      <p>When it is unsure who a robot is, it leaves it unnamed. It can still be wrong now and then, so check the video for anything that matters.</p>
+      <p>The 3D replay's offensive or defensive labels and points estimates have not been checked for accuracy.</p>
+    </div></div>
+  </section>
+</main>
+
+<footer><span id="foot-l">RUNS ON THIS COMPUTER</span><span id="foot-r"></span></footer>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "X-Scout": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt), data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+const date = s => new Date(s * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const mins = s => s < 60 ? "<1 min" : s < 5400 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h";
+const chips = (teams, alliance, season) => teams.map(t => `<span class="team ${alliance}" data-team="${+t}" data-season="${+season}">${+t}</span>`).join("");
+const empty = text => `<div class="empty">${esc(text)}</div>`;
+
+/* ---------------------------------------------------------------- navigation: #tab/thing/view */
+const state = { seasons: [], season: null, teamSeason: null, events: [], event: null, matches: [], picked: new Set(),
+  results: [], match: null, view: "video", teams: [], team: null, jobs: [], logJob: null };
+function route() {
+  const [tab, a, b] = (location.hash.slice(1) || "home").split("/");
+  const page = $(tab) && $(tab).classList.contains("page") ? tab : "home";
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === page));
+  document.querySelectorAll("nav a").forEach(n => n.classList.toggle("on", n.dataset.tab === page));
+  if (page === "home") showHome();
+  if (page === "matches") showMatchesPage(a);
+  if (page === "queue") renderQueue();
+  if (page === "results") showResults(a, b);
+  if (page === "teams") showTeams(a, b);
+}
+const go = hash => { if (location.hash === "#" + hash) route(); else location.hash = hash; };
+document.addEventListener("click", e => {
+  const g = e.target.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
+  const t = e.target.closest(".team[data-team]"); if (t) go(`teams/${t.dataset.team}/${t.dataset.season}`);
+});
+
+/* ---------------------------------------------------------------- home */
+async function showHome() {
+  const o = await api("/api/overview");
+  $("s-matches").textContent = o.matches; $("s-events").textContent = o.events;
+  $("s-teams").textContent = o.teams; $("s-cameras").textContent = o.cameras;
+  $("h-gpu").textContent = $("gpu").textContent = o.gpu || "not found";
+  $("h-disk").textContent = o.disk_free_gb + " GB"; $("h-data").textContent = o.data;
+  $("recent").innerHTML = o.recent.length ? o.recent.map(r => `<tr><td><b>${esc(r.label)}</b></td><td class="mono mid">${esc(r.event)}</td>
+    <td>${chips(r.red, "red", r.season)}</td><td>${chips(r.blue, "blue", r.season)}</td><td class="mono dim">${date(r.when)}</td>
+    <td class="num"><button data-go="results/${esc(r.key)}">Open</button></td></tr>`).join("")
+    : `<tr><td colspan="6">${empty("Nothing processed yet. Start with Choose matches.")}</td></tr>`;
+}
+
+/* ---------------------------------------------------------------- matches */
+function seasonButtons(el, current, pick) {
+  el.innerHTML = state.seasons.map(y => `<button class="${y === current ? "on" : ""}" data-y="${y}">${y}</button>`).join("");
+  el.querySelectorAll("button").forEach(b => b.onclick = () => pick(+b.dataset.y));
+}
+async function loadEvents(year) {
+  state.season = year;
+  seasonButtons($("season-m"), year, y => { state.event = null; state.matches = []; loadEvents(y); renderMatches(); });
+  state.events = await api("/api/events?year=" + year);
+  renderEvents();
+}
+function renderEvents() {
+  const q = $("ev-q").value.trim().toLowerCase();
+  const list = state.events.filter(e => !q || e.key.includes(q) || (e.name || "").toLowerCase().includes(q));
+  $("ev-n").textContent = list.length;
+  $("events").innerHTML = list.slice(0, 300).map(e => `<div class="row ${e.key === state.event ? "on" : ""}" tabindex="0" data-ev="${esc(e.key)}">
+    <div class="top"><span>${esc(e.name)}</span>${e.camera_ready ? '<span class="tag" title="The camera for this event is already set up">READY</span>' : ""}</div>
+    <div class="sub mono">${esc(e.key)} · ${esc(e.date)} · ${e.videos} videos</div></div>`).join("") || empty("No event matches that search.");
+  $("events").querySelectorAll("[data-ev]").forEach(r => r.onclick = r.onkeydown = ev => {
+    if (ev.type === "click" || ev.key === "Enter") go("matches/" + r.dataset.ev); });
+}
+async function showMatchesPage(event) {
+  const year = event ? +event.slice(0, 4) : state.season || state.seasons[0];
+  if (year !== state.season || !state.events.length) await loadEvents(year);
+  if (event && event !== state.event) {
+    state.event = event; state.picked.clear(); state.matches = [];
+    $("mlist").innerHTML = `<tr><td colspan="6">${empty("Loading…")}</td></tr>`;
+    renderEvents();
+    state.matches = await api("/api/matches?event=" + event);
+    const row = $("events").querySelector(".row.on"); if (row) row.scrollIntoView({ block: "nearest" });
+  } else if (state.event) state.matches = await api("/api/matches?event=" + state.event);
+  renderMatches();
+}
+const shownMatches = () => { const q = $("m-q").value.trim();
+  return state.matches.filter(m => !q || [...m.red, ...m.blue].some(t => String(t) === q)); };
+function renderMatches() {
+  const ev = state.events.find(e => e.key === state.event);
+  $("m-title").textContent = ev ? ev.name : "Matches";
+  const list = shownMatches(), busy = new Map(state.jobs.filter(j => j.state === "running" || j.state === "waiting").map(j => [j.match, j.state]));
+  $("m-n").textContent = state.event ? list.length + " matches" : "";
+  $("mlist").innerHTML = !state.event ? `<tr><td colspan="6">${empty("Choose an event on the left.")}</td></tr>` : list.map(m => `<tr>
+    <td><input type="checkbox" data-m="${esc(m.key)}" ${state.picked.has(m.key) ? "checked" : ""} ${m.available && !busy.has(m.key) ? "" : "disabled"} aria-label="Select ${esc(m.label)}"></td>
+    <td><b>${esc(m.label)}</b></td><td>${chips(m.red, "red", state.season)}</td><td>${chips(m.blue, "blue", state.season)}</td>
+    <td><span class="tag ${m.available ? "" : "off"}">${m.on_disk ? "ON DISK" : m.available ? "ONLINE" : "NONE"}</span></td>
+    <td>${busy.has(m.key) ? `<span class="tag">${busy.get(m.key).toUpperCase()}</span>` : m.done ? `<button data-go="results/${esc(m.key)}">Open results</button>` : '<span class="dim">—</span>'}</td></tr>`).join("");
+  $("mlist").querySelectorAll("input[data-m]").forEach(c => c.onchange = () => {
+    c.checked ? state.picked.add(c.dataset.m) : state.picked.delete(c.dataset.m); renderRunbar(); });
+  renderRunbar();
+}
+function renderRunbar() {
+  const n = state.picked.size, ev = state.events.find(e => e.key === state.event);
+  $("m-sel").textContent = n + " SELECTED"; $("m-run").disabled = !n;
+  const each = ($("o-thorough").checked ? 820 : 480) + ($("o-video").checked ? 150 : 0);
+  $("m-eta").textContent = n ? "about " + mins(n * each + (ev && !ev.camera_ready ? 90 : 0)) : "";
+  const can = shownMatches().filter(m => m.available);
+  $("m-all").checked = can.length > 0 && can.every(m => state.picked.has(m.key));
+}
+$("ev-q").oninput = renderEvents; $("m-q").oninput = renderMatches;
+$("o-thorough").onchange = $("o-video").onchange = renderRunbar;
+$("m-all").onchange = e => { for (const m of shownMatches()) if (m.available) e.target.checked ? state.picked.add(m.key) : state.picked.delete(m.key); renderMatches(); };
+$("m-run").onclick = async () => {
+  const again = state.matches.filter(m => state.picked.has(m.key) && m.done).length;
+  if (again && !confirm(`${again} of these already have results, which will be replaced. Continue?`)) return;
+  await api("/api/run", { matches: [...state.picked], thorough: $("o-thorough").checked, video: $("o-video").checked });
+  state.picked.clear(); await pollJobs(); go("queue");
+};
+
+/* ---------------------------------------------------------------- queue */
+async function pollJobs() {
+  const before = new Map(state.jobs.map(j => [j.id, j.state]));
+  try { state.jobs = await api("/api/jobs"); } catch { $("status").textContent = "APP STOPPED"; return; }
+  const running = state.jobs.find(j => j.state === "running"), waiting = state.jobs.filter(j => j.state === "waiting").length;
+  const text = running ? `${running.label.toUpperCase()} · ${Math.round(running.progress * 100)}%` + (waiting ? ` · ${waiting} WAITING` : "") : "IDLE";
+  $("status").textContent = text; $("h-queue").textContent = text.toLowerCase();
+  const open = waiting + (running ? 1 : 0); $("qcount").hidden = !open; $("qcount").textContent = open;
+  renderQueue();
+  if (state.logJob) showLog(state.logJob, false);
+  if (state.jobs.some(j => j.state === "done" && before.get(j.id) && before.get(j.id) !== "done")) route();
+}
+function renderQueue() {
+  if (!$("queue").classList.contains("on")) return;
+  $("qlist").innerHTML = state.jobs.length ? state.jobs.map(j => {
+    const status = j.state === "running" ? esc(j.step || "Starting") : j.state === "failed" ? `<span class="tag solid">FAILED</span> <span class="mid">${esc(j.error)}</span>`
+      : `<span class="tag ${j.state === "done" ? "solid" : j.state === "cancelled" ? "off" : ""}">${j.state.toUpperCase()}</span>`;
+    const buttons = [j.state === "running" || j.state === "waiting" ? `<button data-cancel="${j.id}">Cancel</button>` : "",
+      j.state !== "waiting" ? `<button data-log="${j.id}">Log</button>` : "",
+      j.state === "done" ? `<button class="primary" data-go="results/${esc(j.match)}">Open</button>` : ""].join(" ");
+    return `<tr><td><b>${esc(j.label)}</b></td><td class="mono mid">${esc(j.event)}</td><td>${status}</td>
+      <td><div class="bar"><i style="width:${Math.round(j.progress * 100)}%"></i></div></td>
+      <td class="num mono">${j.state === "running" || j.state === "waiting" ? mins(j.left_s) : j.took_s ? "took " + mins(j.took_s) : "—"}</td>
+      <td class="num">${buttons}</td></tr>`; }).join("")
+    : `<tr><td colspan="6">${empty("The queue is empty. Choose matches to process.")}</td></tr>`;
+  $("qlist").querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => { await api("/api/cancel", { id: +b.dataset.cancel }); pollJobs(); });
+  $("qlist").querySelectorAll("[data-log]").forEach(b => b.onclick = () => showLog(+b.dataset.log, true));
+}
+async function showLog(id, jump) {
+  state.logJob = id;
+  const job = state.jobs.find(j => j.id === id);
+  if (!job) return;
+  const text = (await api("/api/log?id=" + id)).text, box = $("log").parentElement;
+  const atEnd = jump || box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+  $("log-name").textContent = job.label + " · " + job.event; $("log").textContent = text || "(nothing written yet)";
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+$("q-clear").onclick = async () => { await api("/api/clear", {}); state.logJob = null; pollJobs(); };
+
+/* ---------------------------------------------------------------- results */
+async function showResults(key, view) {
+  state.results = await api("/api/results");
+  if (view) state.view = view;
+  const next = key || state.match || (state.results[0] && state.results[0].key);
+  const changed = next !== state.match || $("r-view").dataset.view !== next + "/" + state.view;
+  state.match = next;
+  renderResultList();
+  if (next && changed) await openMatch(next);
+  if (!next) { $("r-view").innerHTML = empty("Nothing processed yet. Go to Matches."); $("r-summary").hidden = true; }
+}
+function renderResultList() {
+  const q = $("r-q").value.trim().toLowerCase();
+  const list = state.results.filter(r => !q || r.key.includes(q) || r.label.toLowerCase().includes(q) || [...r.red, ...r.blue].some(t => String(t) === q));
+  $("r-n").textContent = list.length;
+  $("rlist").innerHTML = list.map(r => `<div class="row ${r.key === state.match ? "on" : ""}" tabindex="0" data-r="${esc(r.key)}">
+    <div class="top"><b>${esc(r.label)}</b><span class="mono dim">${esc(r.event)}</span></div>
+    <div class="sub mono">${r.red.join(" ")}  /  ${r.blue.join(" ")}</div></div>`).join("") || empty("No results match.");
+  $("rlist").querySelectorAll("[data-r]").forEach(el => el.onclick = el.onkeydown = ev => {
+    if (ev.type === "click" || ev.key === "Enter") go("results/" + el.dataset.r); });
+}
+$("r-q").oninput = renderResultList;
+async function openMatch(key) {
+  const m = await api("/api/match?key=" + key);
+  $("r-view").dataset.view = key + "/" + state.view;
+  const views = [["video", "Annotated video"], ["replay", "3D replay"], ["map", "Heatmap & paths"]];
+  $("r-head").innerHTML = `<h1>${esc(m.label)}</h1><span class="mono mid">${esc(m.event)}</span>
+    <span class="vs">RED ${chips(m.red, "red", m.season)}</span><span class="vs">BLUE ${chips(m.blue, "blue", m.season)}</span>
+    <span class="actions"><span class="seg">${views.map(([v, t]) => `<button class="${v === state.view ? "on" : ""}" data-go="results/${esc(key)}/${v}">${t}</button>`).join("")}</span>
+    <button id="r-folder" title="Spreadsheet (tracks.csv), video and other files of this match">Open folder</button></span>`;
+  $("r-folder").onclick = () => api("/api/folder", { key });
+  $("r-summary").hidden = !m.teams.length || state.view === "replay";   // the 3D replay needs the whole height
+  $("r-teams").innerHTML = m.teams.map(t => `<tr><td>${chips([t.team], t.alliance, m.season)}</td><td class="mid">${t.alliance.toUpperCase()}</td>
+    <td class="num mono">${Math.round(t.followed * 100)}% of match</td><td class="num mono">${t.distance_m.toFixed(0)} m</td>
+    <td class="num mono">${t.speed_mps == null ? "—" : t.speed_mps.toFixed(1) + " m/s"}</td>
+    <td class="num"><button data-map="${t.team}">Show on map</button></td></tr>`).join("");
+  $("r-teams").querySelectorAll("[data-map]").forEach(b => b.onclick = () => { state.mapTeam = +b.dataset.map; go(`results/${key}/map`); openMatch(key); });
+  const view = $("r-view");
+  if (state.view === "video") {
+    if (m.video) view.innerHTML = `<video src="/video?key=${esc(key)}#t=0.1" controls preload="auto"></video>`;   // #t: show a first frame
+    else {
+      view.innerHTML = `<div class="empty">No annotated video has been made for this match.<button class="primary" id="r-make">Make it</button></div>`;
+      $("r-make").onclick = async () => { await api("/api/video", { match: key }); await pollJobs(); go("queue"); };
+    }
+  } else if (state.view === "replay") {
+    view.innerHTML = m.replay ? `<iframe src="/replay?key=${esc(key)}" title="3D replay"></iframe>` : empty("No 3D replay: this match was not placed on the field.");
+  } else if (!m.on_field) view.innerHTML = empty("No map: this match was not placed on the field.");
+  else {
+    const names = m.teams.map(t => t.team);
+    if (!names.includes(state.mapTeam)) state.mapTeam = names[0];
+    fieldMap(view, { team: state.mapTeam, season: m.season, match: key, choices: m.teams, onPick: t => { state.mapTeam = t; openMatch(key); } });
+  }
+}
+
+/* ---------------------------------------------------------------- teams */
+async function showTeams(team, season) {
+  const year = +season || state.teamSeason || (state.results[0] && state.results[0].season) || state.seasons[0];
+  if (year !== state.teamSeason || !state.teams.length) {
+    state.teamSeason = year; $("tlist").innerHTML = empty("Loading…"); state.teams = await api("/api/teams?season=" + year);
+  }
+  seasonButtons($("season-t"), year, y => { state.team = null; $("t-view").innerHTML = ""; $("t-head").innerHTML = '<span class="dim">Choose a team on the left.</span>'; go(`teams//${y}`); });
+  if (team) state.team = +team;
+  renderTeamList();
+  if (!state.team) return;
+  $("t-head").innerHTML = `<h1>Team ${state.team}</h1><span class="mono mid">${year} SEASON</span><span class="mono dim" id="t-info"></span>`;
+  fieldMap($("t-view"), { team: state.team, season: year, onData: d => {
+    $("t-info").textContent = d.matches.length + (d.matches.length === 1 ? " MATCH PROCESSED" : " MATCHES PROCESSED") + " · " + d.trips + " DRIVES"; } });
+}
+function renderTeamList() {
+  const q = $("t-q").value.trim();
+  const list = state.teams.filter(t => !q || String(t.team).startsWith(q));
+  $("t-n").textContent = list.length;
+  $("tlist").innerHTML = list.map(t => `<div class="row ${t.team === state.team ? "on" : ""}" tabindex="0" data-t="${t.team}">
+    <div class="top"><b class="mono">${t.team}</b><span class="mono dim">${t.matches} ${t.matches === 1 ? "match" : "matches"}</span></div></div>`).join("")
+    || empty("No processed matches for this season yet.");
+  $("tlist").querySelectorAll("[data-t]").forEach(el => el.onclick = el.onkeydown = ev => {
+    if (ev.type === "click" || ev.key === "Enter") go(`teams/${el.dataset.t}/${state.teamSeason}`); });
+}
+$("t-q").oninput = renderTeamList;
+
+/* ---------------------------------------------------------------- the field map */
+const layers = { heat: true, spots: true, drives: true, auto: true, trail: false };
+let redraw = null;
+async function fieldMap(host, o) {
+  const picks = o.choices ? `<span class="seg">${o.choices.map(t => `<button class="${t.team === o.team ? "on" : ""}" data-pick="${t.team}" title="${t.alliance} alliance">${t.team}</button>`).join("")}</span>` : "";
+  const names = [["heat", "Heat"], ["spots", "Spots"], ["drives", "Drives"], ["auto", "Auto"]].concat(o.match ? [["trail", "Whole path"]] : []);
+  host.innerHTML = `<div class="mapwrap"><div class="mapcol"><div class="tools">${picks}
+    ${names.map(([k, n]) => `<label><input type="checkbox" data-layer="${k}" ${layers[k] ? "checked" : ""}> ${n}</label>`).join("")}</div>
+    <div class="canvasbox"><canvas></canvas></div></div><div class="maplists">${empty("Loading…")}</div></div>`;
+  host.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => o.onPick(+b.dataset.pick));
+  let d;
+  try { d = await api(`/api/team?team=${o.team}&season=${o.season}&match=${o.match || ""}`); }
+  catch (e) { host.innerHTML = empty(e.message); return; }
+  if (!host.querySelector("canvas")) return;
+  if (o.onData) o.onData(d);
+  const box = host.querySelector(".canvasbox"), canvas = host.querySelector("canvas"), lists = host.querySelector(".maplists");
+  const item = (a, b) => `<div class="item"><span>${a}</span><span class="dim">${b}</span></div>`;
+  lists.innerHTML = !d.matches.length ? empty("This robot was not followed for long enough to draw anything.") :
+    `<h4>Favourite spots</h4>${d.hotspots.map((s, i) => item(`<span class="tag solid">${i + 1}</span> ${s.seconds.toFixed(0)} s`, Math.round(s.share * 100) + "% of standing")).join("") || "<p>No place it stayed at for long.</p>"}
+     <h4>Repeated drives</h4>${d.routes.map((r, i) => item("D" + (i + 1), r.count + " times")).join("") || "<p>No drive seen twice yet.</p>"}
+     <h4>Autonomous</h4>${d.autos.map((r, i) => item("A" + (i + 1), r.count + (r.count === 1 ? " match" : " matches"))).join("") || "<p>No autonomous path.</p>"}
+     <h4>Matches used</h4>${d.matches.map(m => `<div class="item"><span>${esc(m)}</span></div>`).join("")}
+     <p style="margin-top:8px">${d.match ? "Drawn as played." : "Turned so the team's own wall is on the left."}</p>`;
+  redraw = () => { if (canvas.isConnected) drawField(canvas, box, d); };
+  host.querySelectorAll("[data-layer]").forEach(c => c.onchange = () => { layers[c.dataset.layer] = c.checked; redraw(); });
+  redraw();
+}
+function drawField(canvas, box, d) {
+  const f = d.field, pad = 22, W = box.clientWidth - 20, H = box.clientHeight - 20;
+  const s = Math.max(10, Math.min((W - 2 * pad) / f.length, (H - 2 * pad) / f.width)), ratio = window.devicePixelRatio || 1;
+  const w = f.length * s + 2 * pad, h = f.width * s + 2 * pad;
+  canvas.width = w * ratio; canvas.height = h * ratio; canvas.style.width = w + "px"; canvas.style.height = h + "px";
+  const c = canvas.getContext("2d"); c.setTransform(ratio, 0, 0, ratio, 0, 0); c.clearRect(0, 0, w, h);
+  const X = x => pad + x * s, Y = y => pad + (f.width - y) * s;
+  const poly = pts => { c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.closePath(); };
+
+  if (layers.heat && d.matches.length) {
+    const g = d.heat, nx = g.length, ny = g[0].length, off = document.createElement("canvas");
+    off.width = nx; off.height = ny;
+    const oc = off.getContext("2d"), im = oc.createImageData(nx, ny), top = Math.max(...g.map(col => Math.max(...col))) || 1;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const k = ((ny - 1 - j) * nx + i) * 4, v = Math.pow(g[i][j] / top, 0.4);
+      im.data[k] = im.data[k + 1] = im.data[k + 2] = 255; im.data[k + 3] = Math.round(200 * v);
+    }
+    oc.putImageData(im, 0, 0);
+    c.save(); c.imageSmoothingEnabled = true; c.filter = `blur(${Math.max(2, s * 0.12)}px)`;
+    c.drawImage(off, X(0), Y(ny * d.cell_m), nx * d.cell_m * s, ny * d.cell_m * s); c.restore();
+  }
+  c.lineWidth = 1; c.strokeStyle = "#333"; for (const side of Object.values(f.zones)) for (const z of side) { poly(z); c.stroke(); }
+  c.fillStyle = "#101010"; c.strokeStyle = "#8a8a8a"; for (const o of f.obstacles) { poly(o); c.fill(); c.stroke(); }
+  c.strokeStyle = "#cfcfcf"; c.strokeRect(X(0), Y(f.width), f.length * s, f.width * s);
+  c.save(); c.fillStyle = "#8a8a8a"; c.font = "10px Consolas, monospace"; c.textAlign = "center";
+  for (const [x, text] of [[X(0) - 9, d.match ? "BLUE WALL" : "OWN WALL"], [X(f.length) + 9, d.match ? "RED WALL" : "OPPONENT WALL"]]) {
+    c.save(); c.translate(x, Y(f.width / 2)); c.rotate(-Math.PI / 2); c.fillText(text, 0, 3); c.restore(); }
+  c.restore();
+
+  const line = (pts, width, style, dash) => {
+    c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])));
+    c.setLineDash(dash || []); c.lineJoin = c.lineCap = "round";
+    c.strokeStyle = "#000"; c.lineWidth = width + 3; c.stroke(); c.strokeStyle = style; c.lineWidth = width; c.stroke(); c.setLineDash([]);
+  };
+  const arrow = (pts, name) => {
+    const b = pts[pts.length - 1]; let a = pts[pts.length - 2];
+    for (let i = pts.length - 2; i >= 0; i--) { a = pts[i]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.3) break; }
+    const t = Math.atan2(Y(b[1]) - Y(a[1]), X(b[0]) - X(a[0])), x = X(b[0]), y = Y(b[1]);
+    c.beginPath(); c.moveTo(x + 6 * Math.cos(t), y + 6 * Math.sin(t));
+    c.lineTo(x - 7 * Math.cos(t - 0.55), y - 7 * Math.sin(t - 0.55)); c.lineTo(x - 7 * Math.cos(t + 0.55), y - 7 * Math.sin(t + 0.55)); c.closePath();
+    c.fillStyle = "#fff"; c.strokeStyle = "#000"; c.lineWidth = 2; c.stroke(); c.fill();
+    const m = pts[Math.floor(pts.length / 2)];
+    c.font = "600 11px Consolas, monospace"; c.textAlign = "center"; c.textBaseline = "middle";
+    c.fillStyle = "#000"; c.fillRect(X(m[0]) - 10, Y(m[1]) - 7, 20, 14); c.strokeStyle = "#fff"; c.lineWidth = 1; c.strokeRect(X(m[0]) - 10, Y(m[1]) - 7, 20, 14);
+    c.fillStyle = "#fff"; c.fillText(name, X(m[0]), Y(m[1]) + 0.5); c.textBaseline = "alphabetic";
+  };
+  if (layers.trail) for (const seg of d.trail) line(seg, 1, "#9a9a9a");
+  if (layers.drives) d.routes.forEach((r, i) => { line(r.path, Math.min(5, 1 + r.count * 0.6), "#fff"); arrow(r.path, "D" + (i + 1)); });
+  if (layers.auto) d.autos.forEach((r, i) => { line(r.path, 2, "#fff", [6, 5]); arrow(r.path, "A" + (i + 1)); });
+  if (layers.spots) d.hotspots.forEach((p, i) => {
+    const x = X(p.x), y = Y(p.y);
+    c.strokeStyle = "#000"; c.lineWidth = 3; c.beginPath(); c.arc(x, y, s, 0, 7); c.stroke();
+    c.strokeStyle = "#fff"; c.lineWidth = 1; c.stroke();
+    c.fillStyle = "#fff"; c.fillRect(x - 8, y - 8, 16, 16); c.fillStyle = "#000"; c.font = "700 11px Consolas, monospace";
+    c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(i + 1), x, y + 0.5); c.textBaseline = "alphabetic";
+  });
+}
+window.addEventListener("resize", () => redraw && redraw());
+
+/* ---------------------------------------------------------------- start */
+(async () => {
+  state.seasons = await api("/api/seasons");
+  const o = await api("/api/overview");
+  $("gpu").textContent = o.gpu || "NO GPU FOUND";
+  state.results = o.recent;
+  await pollJobs();
+  window.addEventListener("hashchange", route);
+  route();
+  setInterval(pollJobs, 2000);
+  $("foot-r").textContent = "SEASONS " + state.seasons.join(" · ");
+})();
+</script>
+</body>
+</html>

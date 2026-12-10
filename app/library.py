@@ -1,0 +1,279 @@
+"""What the app shows: events and matches from the manifest, finished runs, and how each team moves."""
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import re
+import shutil
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy import ndimage
+
+from frctrack.analytics.scouting import auto_routines, mirror, own_left_alliance
+from frctrack.calibration.field import load_field
+from frctrack.config import load_config, load_seasons
+from frctrack.harvest.download import kept_video
+
+MATCH_KEY = re.compile(r"\d{4}[a-z0-9]+_(qm|ef|qf|sf|f)\d+(m\d+)?")
+EVENT_KEY = re.compile(r"\d{4}[a-z0-9]+")
+LEVELS = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
+HZ = 5.0                      # positions are looked at this often
+HEAT_CELL_M = 0.25
+MOVING_MPS = 0.5              # slower than this (over a second) a robot counts as staying put
+
+
+def label_of(match_key: str) -> str:
+    """'2026cur_qm8' -> 'Qual 8', '2026arc_f1m2' -> 'Final 1-2'."""
+    m = re.match(r".*_(qm|ef|qf|sf|f)(\d+)(?:m(\d+))?$", match_key)
+    if not m:
+        return match_key
+    name = {"qm": "Qual", "ef": "Eighth", "qf": "Quarter", "sf": "Semi", "f": "Final"}[m[1]]
+    return f"{name} {m[2]}" + (f"-{m[3]}" if m[3] else "")
+
+
+def segments(t: np.ndarray, xy: np.ndarray, max_gap_s: float = 1.0, max_mps: float = 7.0) -> list[slice]:
+    """Stretches of one robot's samples with no hole in time and no impossible jump."""
+    if not len(t):
+        return []
+    dt = np.diff(t)
+    step = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+    cuts = np.flatnonzero((dt > max_gap_s) | (step > max_mps * np.maximum(dt, 1.0 / HZ))) + 1
+    edges = [0, *cuts.tolist(), len(t)]
+    return [slice(a, b) for a, b in zip(edges[:-1], edges[1:]) if b - a > 1]
+
+
+def moving(t: np.ndarray, xy: np.ndarray, window_s: float = 1.0) -> np.ndarray:
+    """Per sample: has the robot covered ground over the second around it? (Single-sample jitter does not.)"""
+    half = max(1, int(round(window_s * HZ / 2)))
+    n = len(t)
+    a = np.clip(np.arange(n) - half, 0, n - 1)
+    b = np.clip(np.arange(n) + half, 0, n - 1)
+    span = np.maximum(t[b] - t[a], 1.0 / HZ)
+    return np.linalg.norm(xy[b] - xy[a], axis=1) / span > MOVING_MPS
+
+
+def trips(xy: np.ndarray, is_moving: np.ndarray, min_m: float = 2.5) -> list[np.ndarray]:
+    """The drives between two stops: each unbroken moving stretch that gets somewhere."""
+    out, start = [], None
+    for i, go in enumerate([*is_moving.tolist(), False]):
+        if go and start is None:
+            start = i
+        elif not go and start is not None:
+            part = xy[start:i]
+            if len(part) > 2 and np.linalg.norm(np.diff(part, axis=0), axis=1).sum() >= min_m:
+                out.append(part)
+            start = None
+    return out
+
+
+def hotspots(points: np.ndarray, length: float, width: float, n: int = 5, radius_m: float = 1.0) -> list[dict]:
+    """The places a robot stays at the most: peaks of time spent standing, each with the time within `radius_m`."""
+    if not len(points):
+        return []
+    nx, ny = int(math.ceil(length / HEAT_CELL_M)), int(math.ceil(width / HEAT_CELL_M))
+    grid = np.histogram2d(points[:, 0], points[:, 1], bins=(nx, ny), range=((0, nx * HEAT_CELL_M), (0, ny * HEAT_CELL_M)))[0]
+    r = int(radius_m / HEAT_CELL_M)
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    disk = (xx * xx + yy * yy <= r * r).astype(float)
+    total = grid.sum() / HZ
+    gx, gy = np.mgrid[0:nx, 0:ny]
+    out = []
+    for _ in range(n):
+        near = ndimage.convolve(grid, disk, mode="constant")
+        i, j = np.unravel_index(int(near.argmax()), near.shape)
+        seconds = near[i, j] / HZ
+        if seconds < max(2.0, 0.05 * total):
+            break
+        inside = (gx - i) ** 2 + (gy - j) ** 2 <= r * r
+        w = grid * inside
+        out.append({"x": float((w * (gx + 0.5)).sum() / w.sum() * HEAT_CELL_M),
+                    "y": float((w * (gy + 0.5)).sum() / w.sum() * HEAT_CELL_M),
+                    "seconds": round(float(seconds), 1), "share": round(float(seconds / total), 3)})
+        grid[(gx - i) ** 2 + (gy - j) ** 2 <= (1.5 * r) ** 2] = 0.0
+    return out
+
+
+class Library:
+    def __init__(self, config: Path):
+        self.config = Path(config).resolve()
+        self.root = self.config.parent
+        self.cfg = load_config(self.config)
+        self.data = Path(self.cfg.data)
+        runs = Path(self.cfg.paths.runs)
+        self.runs = runs if runs.is_absolute() else self.root / runs
+        seasons = load_seasons(self.root / "config" / "seasons.yaml")
+        self.fields = {y: load_field(self.root / "config", y, s.field) for y, s in seasons.items() if s.field}
+        self.auto_s = {y: float(seasons[y].auto_s) for y in self.fields}
+        self._cache: dict[str, tuple[float, pd.DataFrame, float]] = {}
+
+    # ---- the manifest ------------------------------------------------------------------------------------------
+    def _db(self, sql: str, args=()) -> list[dict]:
+        uri = f"file:{(self.data / 'manifest.db').as_posix()}?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=10)) as con:
+            con.row_factory = sqlite3.Row
+            return [dict(r) for r in con.execute(sql, args)]
+
+    def seasons(self) -> list[int]:
+        return sorted(self.fields, reverse=True)
+
+    def calibrated(self, event: str) -> bool:
+        return any((self.data / "calib" / event).glob("*.json"))
+
+    def events(self, year: int) -> list[dict]:
+        rows = self._db("SELECT e.event_key AS key, e.name, e.start_date AS date, COUNT(m.video_id) AS videos "
+                        "FROM events e JOIN matches m ON m.event_key = e.event_key WHERE e.year = ? "
+                        "GROUP BY e.event_key HAVING COUNT(m.video_id) > 0 ORDER BY e.start_date, e.name", (year,))
+        for r in rows:
+            r["camera_ready"] = self.calibrated(r["key"])
+        return rows
+
+    def matches(self, event: str) -> list[dict]:
+        rows = self._db("SELECT match_key, comp_level, set_number, match_number, red_teams, blue_teams, video_id "
+                        "FROM matches WHERE event_key = ?", (event,))
+        rows.sort(key=lambda r: (LEVELS.get(r["comp_level"], 9), r["set_number"] or 0, r["match_number"] or 0))
+        out = []
+        for r in rows:
+            key = r["match_key"]
+            on_disk = kept_video(self.data, key) is not None
+            out.append({"key": key, "label": label_of(key), "red": json.loads(r["red_teams"] or "[]"),
+                        "blue": json.loads(r["blue_teams"] or "[]"), "on_disk": on_disk,
+                        "available": on_disk or bool(r["video_id"]), "done": self.has_run(key)})
+        return out
+
+    # ---- finished runs -----------------------------------------------------------------------------------------
+    def run_dir(self, key: str) -> Path:
+        if not MATCH_KEY.fullmatch(key):
+            raise ValueError(f"not a match key: {key!r}")
+        return self.runs / key
+
+    def has_run(self, key: str) -> bool:
+        d = self.run_dir(key)
+        return (d / "tracks.parquet").exists() and (d / "run_meta.json").exists()
+
+    def meta(self, key: str) -> dict:
+        return json.loads((self.run_dir(key) / "run_meta.json").read_text())
+
+    def info(self, key: str) -> dict:
+        d, meta = self.run_dir(key), self.meta(key)
+        sched = meta.get("schedule") or {}
+        return {"key": key, "label": label_of(key), "event": key.split("_")[0], "season": int(key[:4]),
+                "red": sched.get("red", []), "blue": sched.get("blue", []),
+                "on_field": meta.get("space") == "field" and int(key[:4]) in self.fields,
+                "video": (d / "annotated.mp4").exists(), "replay": (d / "analytics" / "recording.json").exists(),
+                "when": (d / "tracks.parquet").stat().st_mtime}
+
+    def results(self) -> list[dict]:
+        if not self.runs.exists():
+            return []
+        keys = [p.name for p in self.runs.iterdir() if MATCH_KEY.fullmatch(p.name) and self.has_run(p.name)]
+        return sorted((self.info(k) for k in keys), key=lambda r: -r["when"])
+
+    def samples(self, key: str) -> tuple[pd.DataFrame, float]:
+        """(where each named robot was, HZ times a second: team, alliance, t, x, y; length of the match in s).
+        Only positions the camera saw or that lie between two sightings."""
+        f = self.run_dir(key) / "tracks.parquet"
+        stamp = f.stat().st_mtime
+        if key in self._cache and self._cache[key][0] == stamp:
+            return self._cache[key][1], self._cache[key][2]
+        df = pd.read_parquet(f)
+        t = df["match_time_s"].to_numpy(float)
+        span = float(np.nanmax(t)) if len(df) and np.isfinite(t).any() else 0.0
+        seen = df["pos_source"] < 2 if "pos_source" in df else ~df["is_coasting"].astype(bool)
+        df = df[seen & df["team"].notna() & df["x_m"].notna() & (df["match_time_s"] >= 0)].copy()
+        df["bucket"] = np.floor(df["match_time_s"].to_numpy(float) * HZ).astype(int)
+        df = df.drop_duplicates(["team", "bucket"]).sort_values(["team", "match_time_s"])
+        out = pd.DataFrame({"team": df["team"].astype(int).to_numpy(), "alliance": df["alliance"].to_numpy(),
+                            "t": df["match_time_s"].to_numpy(float), "x": df["x_m"].to_numpy(float),
+                            "y": df["y_m"].to_numpy(float)})
+        self._cache[key] = (stamp, out, span)
+        return out, span
+
+    def match_summary(self, key: str) -> dict:
+        info = self.info(key)
+        info["teams"] = []
+        if not info["on_field"]:
+            return info
+        s, span = self.samples(key)
+        for alliance in ("red", "blue"):
+            for team in info[alliance]:
+                r = s[s["team"] == int(team)]
+                t, xy = r["t"].to_numpy(), r[["x", "y"]].to_numpy()
+                dist, speeds = 0.0, []
+                for seg in segments(t, xy):
+                    step = np.linalg.norm(np.diff(xy[seg], axis=0), axis=1)
+                    go = moving(t[seg], xy[seg])[1:]
+                    dist += float(step[go].sum())
+                    speeds += (step / np.maximum(np.diff(t[seg]), 1.0 / HZ))[go].tolist()
+                info["teams"].append({"team": int(team), "alliance": alliance,
+                                      "followed": round(min(1.0, len(r) / HZ / span), 3) if span else 0.0,
+                                      "distance_m": round(dist, 1),
+                                      "speed_mps": round(float(np.percentile(speeds, 90)), 2) if speeds else None})
+        return info
+
+    # ---- how a team moves --------------------------------------------------------------------------------------
+    def geometry(self, season: int) -> dict:
+        f = self.fields[season]
+        return {"length": f.length, "width": f.width, "obstacles": [p.tolist() for p in f.obstacles.values()],
+                "zones": {a: [p.tolist() for polys in kinds.values() for p in polys] for a, kinds in f.zones.items()}}
+
+    def overview(self) -> dict:
+        """The numbers on the home page."""
+        results = self.results()
+        calib = self.data / "calib"
+        usage = shutil.disk_usage(self.data)
+        return {"matches": len(results), "events": len({r["event"] for r in results}),
+                "teams": len({int(t) for r in results for t in (*r["red"], *r["blue"])}),
+                "cameras": sum(self.calibrated(p.name) for p in calib.iterdir() if p.is_dir()) if calib.exists() else 0,
+                "disk_free_gb": round(usage.free / 1e9), "data": str(self.data), "recent": results[:8]}
+
+    def teams(self, season: int) -> list[dict]:
+        count: dict[int, int] = {}
+        for r in self.results():
+            if r["season"] == season and r["on_field"]:
+                for team in self.samples(r["key"])[0]["team"].unique():
+                    count[int(team)] = count.get(int(team), 0) + 1
+        return [{"team": t, "matches": n} for t, n in sorted(count.items())]
+
+    def movement(self, team: int, season: int, match: str | None = None) -> dict:
+        """Heat map, usual drives, autonomous paths and favourite spots of a team: in one match as it was
+        played, or over all its processed matches, turned so that its own alliance wall is always on the left."""
+        field = self.fields[season]
+        left = own_left_alliance(field)
+        keys = [match] if match else [r["key"] for r in self.results() if r["season"] == season and r["on_field"]]
+        nx, ny = int(math.ceil(field.length / HEAT_CELL_M)), int(math.ceil(field.width / HEAT_CELL_M))
+        heat = np.zeros((nx, ny))
+        stood, drives, autos, trail, used, alliance = [], [], [], [], [], None
+        for key in keys:
+            s = self.samples(key)[0]
+            r = s[s["team"] == team]
+            if len(r) < 10 * HZ:
+                continue
+            used.append(key)
+            alliance = r["alliance"].iloc[0]
+            t, xy = r["t"].to_numpy(), r[["x", "y"]].to_numpy()
+            if not match:
+                xy = mirror(xy, alliance, field, left)
+            heat += np.histogram2d(xy[:, 0], xy[:, 1], bins=(nx, ny),
+                                   range=((0, nx * HEAT_CELL_M), (0, ny * HEAT_CELL_M)))[0] / HZ
+            auto_end = self.auto_s[season]
+            for seg in segments(t, xy):
+                ts, p = t[seg], xy[seg]
+                go = moving(ts, p)
+                stood.append(p[~go & (ts > auto_end)])
+                drives += trips(p[ts > auto_end], go[ts > auto_end])
+                if match:
+                    trail.append(np.round(p, 2).tolist())
+            first = xy[t <= auto_end]
+            if len(first) >= 3 * HZ and np.linalg.norm(np.diff(first, axis=0), axis=1).sum() > 1.0:
+                autos.append(first.tolist())
+        routes = auto_routines([d.tolist() for d in drives], radius_m=1.0) if drives else []
+        return {"team": team, "season": season, "match": match, "matches": used,
+                "alliance": alliance if match else left, "field": self.geometry(season), "cell_m": HEAT_CELL_M,
+                "heat": np.round(heat, 2).tolist(), "trail": trail,
+                "routes": [r for r in routes if r["count"] >= 2][:5], "trips": len(drives),
+                "autos": (auto_routines(autos, radius_m=1.0) if autos else [])[:4],
+                "hotspots": hotspots(np.concatenate(stood) if stood else np.zeros((0, 2)), field.length, field.width)}

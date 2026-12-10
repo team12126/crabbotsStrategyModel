@@ -253,7 +253,8 @@ function seek(t) {
     r.g.visible = st !== 0;     // 3: lost, a faint ghost at the last detection
     const x = (d.x[i0] + (d.x[i1] - d.x[i0]) * a) / 100, y = (d.y[i0] + (d.y[i1] - d.y[i0]) * a) / 100;
     r.g.position.set(x, y, 0); setOpacity(r, st === 3 ? 0.12 : st === 2 ? 0.3 : 1);
-    const team = teamAt(d, i0); setLabel(r.label, team && st === 3 ? team + " (last seen)" : team, st >= 2);
+    const team = teamAt(d, i0), named = team && team !== "?";     // a lost robot nobody can name gets no label
+    setLabel(r.label, named ? (st === 3 ? team + " (last seen)" : team) : (st === 1 ? team : ""), st >= 2);
     const role = opts.roles && team && team !== "?" ? roleAt(team, tNow) : null;
     r.ring.visible = !!role; if (role) r.ring.material.color.setHex(ROLE[role] || 0xffffff);
     r.trail.visible = opts.trails && st !== 0;
