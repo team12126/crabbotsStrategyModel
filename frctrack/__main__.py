@@ -1093,6 +1093,33 @@ def cmd_eval(args) -> None:
     print(json.dumps(evaluate_run(cfg, args, Path(args.run)), indent=2))
 
 
+def cmd_score_paths(args) -> None:
+    """Score finished runs against full-match hand-tracked robot paths (see eval/paths.py)."""
+    import pandas as pd
+
+    from frctrack.eval.paths import load_paths, report, score_samples
+    from frctrack.output.writer import read_tracks
+
+    cfg = _setup(args)
+    runs = args.runs or cfg.paths.runs
+    matches = args.matches or sorted(d.name for d in args.gt.iterdir() if d.is_dir())
+    out, pooled = {"matches": {}}, []
+    for match in matches:
+        if not (runs / match / "tracks.parquet").exists():
+            print(f"! {match}: no run in {runs}")
+            continue
+        s = score_samples(load_paths(args.gt / match), read_tracks(runs / match), args.radius_m, args.step_s)
+        out["matches"][match] = report(s)
+        pooled.append(s.assign(match=match))
+    if not pooled:
+        raise SystemExit("nothing to score")
+    out["all_matches"] = report(pd.concat(pooled, ignore_index=True))
+    text = json.dumps(out, indent=2)
+    if args.json:
+        args.json.write_text(text, encoding="utf-8")
+    print(text)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="frctrack")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1317,6 +1344,15 @@ def main(argv: list[str] | None = None) -> None:
     e = sub.add_parser("eval", help="metrics for a run directory")
     e.add_argument("--run", required=True)
     e.set_defaults(func=cmd_eval)
+
+    sg = sub.add_parser("score-paths", help="score runs against full-match hand-tracked robot paths")
+    sg.add_argument("--gt", type=Path, required=True, help="directory of <match_key>/<team>.json")
+    sg.add_argument("--runs", type=Path, help="runs root (default: config paths.runs)")
+    sg.add_argument("--matches", nargs="*")
+    sg.add_argument("--radius-m", type=float, default=1.0)
+    sg.add_argument("--step-s", type=float, default=0.25)
+    sg.add_argument("--json", type=Path)
+    sg.set_defaults(func=cmd_score_paths)
 
     for sp in sub.choices.values():
         sp.add_argument("--config", type=Path, default=Path("config.yaml"))
