@@ -155,3 +155,16 @@ def test_robot_centre_moves_away_from_the_camera():
     c = robot_centre(z, cam, 0.4)
     assert np.isclose(np.linalg.norm(c - z), 0.4)
     assert np.isclose(np.linalg.norm(c - cam), np.linalg.norm(z - cam) + 0.4)
+
+
+def test_main_view_bottom_is_the_panel_seam_below_the_field_points():
+    from frctrack.calibration.keypoints import main_view_bottom
+
+    rng = np.random.default_rng(0)
+    img = np.full((720, 1280, 3), 90, np.uint8)
+    img += rng.integers(0, 8, img.shape, dtype=np.uint8)            # texture, no steps
+    img[470:] = 200                                                  # inset panels below the main view
+    assert main_view_bottom(img, 350.0) == pytest.approx(470, abs=2)
+    assert main_view_bottom(img, 600.0) is None                      # field points below: a full-frame view
+    img[470:] = 90
+    assert main_view_bottom(img, 350.0) is None                      # no seam to read

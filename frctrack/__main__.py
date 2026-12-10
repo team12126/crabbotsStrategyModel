@@ -481,7 +481,7 @@ def cmd_calibrate(args) -> None:
         imgs = [reader.frame_at(min(max(0.0, args.t + dt), reader.duration_s - 0.1)).image for dt in np.linspace(-8, 8, 9)]
         pts = predict(model, imgs, keypoint_names(_keypoint_fields(args)), year)
         h, w = frame.image.shape[:2]
-        fit = fit_from_keypoints(pts, field, (w, h))
+        fit = fit_from_keypoints(pts, field, (w, h), frame.image)
         if fit is None:
             raise SystemExit(f"automatic calibration failed ({len(pts)} keypoints found); mark points by hand")
         ref = save_reference(cfg.data, event_key, name, frame.image, {k: v.tolist() for k, v in pts.items()},
@@ -992,7 +992,7 @@ def cmd_eval_keypoint_calibration(args) -> None:
         for ref in load_references(cfg.data, ev):
             h, w = ref.image.shape[:2]
             pts = predict(model, [ref.image], names, year)
-            fit = fit_from_keypoints(pts, field, (w, h))
+            fit = fit_from_keypoints(pts, field, (w, h), ref.image)
             if fit is None:
                 rows.append({"event": ev, "n_points": len(pts), "ok": False})
                 continue

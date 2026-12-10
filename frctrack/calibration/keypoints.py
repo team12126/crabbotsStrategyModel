@@ -117,15 +117,32 @@ def predict(model, images: list[np.ndarray], names: list[str], year: int, min_co
     return {n: np.median(np.array(v), axis=0) for n, v in acc.items() if len(v) >= max(1, len(images) // 3)}
 
 
-def fit_from_keypoints(points: dict[str, np.ndarray], field: Field, size: tuple[int, int]):
-    """Camera from predicted keypoints. Returns (camera, rms px, region polygon) or None."""
+def main_view_bottom(image: np.ndarray, lowest_point: float, min_frac: float = 0.55) -> float | None:
+    """Row where the main camera view ends in a composite broadcast frame, read from the panel seam below it
+    (a step across most of the width) between the lowest field point and 70% of the height. None without one."""
+    g = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    h = g.shape[0]
+    step = np.r_[0.0, 0.0, (np.abs(g[2:] - g[:-2]) > 18).mean(axis=1)]   # share of columns stepping at each row
+    lo, hi = int(max(lowest_point + 4, 0.58 * h)), int(0.70 * h)
+    if hi <= lo:
+        return None
+    y = lo + int(np.argmax(step[lo:hi + 1]))
+    return float(y) if step[y] >= min_frac else None
+
+
+def fit_from_keypoints(points: dict[str, np.ndarray], field: Field, size: tuple[int, int],
+                       image: np.ndarray | None = None):
+    """Camera from predicted keypoints. Returns (camera, rms px, region polygon) or None. `image` (a frame of
+    the broadcast) lets the main view's bottom edge be read from its panel seam."""
     if len(points) < 6:
         return None
     w, h = size
     # The principal point is the view's centre: the whole frame, unless no keypoint reaches the lower 30%
-    # of it (composite layouts with inset views below the main camera view).
+    # of it (composite layouts with inset views below the main camera view). There the view ends at the
+    # panel seam; without a visible seam, just below the lowest keypoint (which can cut off the near field).
     ys = np.array([p[1] for p in points.values()])
-    bottom = float(h) if ys.max() > 0.7 * h else float(min(h, ys.max() + 0.05 * h))
+    seam = main_view_bottom(image, float(ys.max())) if image is not None else None
+    bottom = seam or (float(h) if ys.max() > 0.7 * h else float(min(h, ys.max() + 0.05 * h)))
     region = [[0, 0], [w, 0], [w, bottom], [0, bottom]]
     try:
         cam, rms, _ = fit_camera_robust({k: v.tolist() for k, v in points.items()}, season_points(field), {},

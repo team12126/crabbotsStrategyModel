@@ -137,21 +137,20 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             r = len(times)
             hi = cfg.detection.conf_high
             fun = {"frame": frame.idx, "raw": sum(d.conf >= hi for d in dets)}
-            dets = [d for d in dets if not in_masks(d.xyxy, reader.size, season.overlay_masks)]
+            cut = cuts(frame.image)
+            calib = calibrator.update(frame.image, cut) if calibrator is not None else None
+            dets = [d for d in dets if not _on_overlay(d, calib, reader.size, season.overlay_masks)]
             fun["masks"] = sum(d.conf >= hi for d in dets)
             for d in dets:
                 d.embedding = hsv_embedding(frame.image, d.xyxy, d.bumper_xyxy)
-            cut = cuts(frame.image)
             protect = tracker.moved_boxes(frame.t_s, cfg.tracking.static_protect_s,
                                          cfg.tracking.static_protect_m if calibrator is not None else 40.0)
             dets = static(frame.t_s, dets, cut, protect=protect)
             fun["static"] = sum(d.conf >= hi for d in dets)
             fun["no_alliance"] = sum(d.conf >= hi and d.alliance is None for d in dets)
-            calib = None
             if calibrator is None:
                 measure = lambda d: (d.ground_px, R_px)  # noqa: E731
             else:
-                calib = calibrator.update(frame.image, cut)
                 calib_ok += calib.valid
                 measure = _field_measure(calib, field, sc.meas_sigma, margin,
                                          cfg.calibration.centre_offset_m) if calib.valid else None
@@ -315,6 +314,14 @@ def render_run(cfg: Config, run_dir: Path) -> Path:
     out = run_dir / "annotated.mp4"
     render_video(Path(meta["video"]), df, out, meta["fps"], meta["match_key"], project)
     return out
+
+
+def _on_overlay(d, calib, size: tuple[int, int], masks) -> bool:
+    """A detection on broadcast graphics. The season's masks are sized for the tallest score banner, so inside a
+    calibrated camera view they do not apply: with a thinner banner they would cover the far side of the field."""
+    if calib is not None and calib.valid and calib.usable(d.ground_px[None])[0]:
+        return False
+    return in_masks(d.xyxy, size, masks)
 
 
 ROBOT_ENVELOPE_M = (1.4, 1.2)       # generous robot height and depth (metres)
