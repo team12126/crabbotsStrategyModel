@@ -327,6 +327,21 @@ def eliminate(team_idx: np.ndarray, born: np.ndarray, locked: np.ndarray, trackl
             t[r, k] = j
 
 
+def beside_hidden_teammate(log: TrackLog, distance_m: float, wait_frames: float) -> np.ndarray:
+    """(F, 6) bool: a teammate is not detected now, was within `wait_frames` before, and was then less than
+    `distance_m` from where this robot is. It is probably behind or against this one, so one box may hold either."""
+    rows = np.arange(log.n_frames)
+    last = np.maximum.accumulate(np.where(log.matched, rows[:, None], -1), axis=0)   # last row detected so far
+    out = np.zeros((log.n_frames, 6), bool)
+    for k in range(6):
+        for j in range(3 * (k // 3), 3 * (k // 3) + 3):
+            if j == k:
+                continue
+            r = np.flatnonzero(~log.matched[:, j] & (last[:, j] >= 0) & (rows - last[:, j] <= wait_frames))
+            out[r, k] |= np.linalg.norm(log.pos[last[r, j], j] - log.pos[r, k], axis=1) < distance_m
+    return out
+
+
 def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
     """Tracklets, (F, 6) team index, confidence, locked and tracklet id for a whole match."""
     tracklets = build_tracklets(log, cfg, fps)
@@ -349,6 +364,14 @@ def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
             j = tl.team_idx
             if j is not None and tl.n_reads and tl.evidence[j] < np.delete(tl.evidence, j).max():
                 rows_ = slice(tl.f0, tl.f1 + 1)
+                team_idx[rows_, tl.tid], conf[rows_, tl.tid], locked[rows_, tl.tid] = -1, 0.0, False
+    if cfg.hidden_mate_m > 0:
+        # Without a bumper read, only looks and continuity name a stretch, and both can follow the wrong robot
+        # when two of an alliance are on top of each other.
+        hidden = beside_hidden_teammate(log, cfg.hidden_mate_m, cfg.hidden_mate_s * fps)
+        for tl in tracklets:
+            rows_ = slice(tl.f0, tl.f1 + 1)
+            if not tl.reads and hidden[rows_, tl.tid].mean() > 0.5:
                 team_idx[rows_, tl.tid], conf[rows_, tl.tid], locked[rows_, tl.tid] = -1, 0.0, False
     return tracklets, team_idx, conf, locked, tracklet_id
 

@@ -231,6 +231,8 @@ class IdentityConfig:
     appearance_temperature: float = 0.1
     appearance_unknown: float = 0.33    # score of a team that has no pictures yet
     hide_contradicted: bool = True      # do not show a name the stretch's own evidence speaks against
+    hidden_mate_m: float = 0.0          # no name without a read where a teammate has just vanished this close (0 = off)
+    hidden_mate_s: float = 5.0          # ... "just": it was last detected within this long
 
 
 @dataclass(frozen=True)

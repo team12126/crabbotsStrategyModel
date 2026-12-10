@@ -66,7 +66,7 @@ detection:
   conf_low: 0.05
   conf_high: 0.3                     # fused scores (mean over models): 0.3 = best precision/recall trade on reviewed test frames
   alliance_min_p: 0.8
-  tta: false                         # test-time augmentation (flips/scales) in `run`: higher recall, ~2x slower
+  tta: true                          # test-time augmentation (flips/scales) in `run`: fewer wrong team names, ~2x slower; false = faster
   static_window_s: 30.0              # detections fixed in the image this long are dropped (field structures; 30 s keeps parked/climbing robots; held-out: = or better than 10 s, off is worse)
   epochs_pretrain: 60
   epochs_finetune: 100
@@ -94,11 +94,11 @@ tracking:
   name_held_s: 0.0                   # output: ... but a held position carries no team (another robot may be there now)
 
 identity:
-  ocr_model: v5                      # data/models/ocr/<name>: v5 = fine-tuned text transformer (v3 = the earlier CRNN)
+  ocr_model: v6                      # data/models/ocr/<name>: v6 = fine-tuned text transformer, v5 retrained on more crops (v3 = the earlier CRNN)
   bumper_min_px: 8                   # bumper boxes shorter than this are not read
   crop_every_n: 3                    # save every n-th bumper crop (OCR training data)
   read_every_n: 3                    # read the bumpers every n-th processed frame (neighbours show the same view; about as accurate)
-  ocr_min_quality: 0.2               # reads below this quality are ignored (v5: 61% of unseen-team crops pass, all read right)
+  ocr_min_quality: 0.2               # reads below this quality are ignored (v6: 82% of readable validation crops pass, all read right)
   log_p_floor: -4.0                  # one bad read can cost at most this much evidence
   lock_p: 0.95                       # posterior needed to lock
   lock_margin_logodds: 3.0           # evidence margin over the runner-up
@@ -117,10 +117,12 @@ identity:
   fill_by_elimination: true          # 3 slots, 3 robots: an undecided track whose partners are firmly read as two teams gets the third
   repeat_distance_m: 0.5             # reads while a robot stays this close are nearly one view of it ...
   repeat_reads: 13                   # ... and count together as at most this many (about 1.3 s of reading)
-  appearance_model: v1               # data/models/appearance/<name>: compare robots by how they look ("" = off)
+  appearance_model: v2               # data/models/appearance/<name>: compare robots by how they look ("" = off)
   appearance_every_n: 3              # picture every matched robot each n-th processed frame
-  appearance_weight: 1.0             # weight of "looks like this team" against the reads
+  appearance_weight: 2.0             # weight of "looks like this team" against the reads
   hide_contradicted: true            # show no name where the stretch's own evidence speaks against it
+  hidden_mate_m: 0.75                # no name without a bumper read where a teammate has just vanished this close ...
+  hidden_mate_s: 5.0                 # ... within this long: one is behind the other and the box may hold either
 
 analytics:
   hz: 10                             # tracks are resampled to this rate for analytics and the field map

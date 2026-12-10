@@ -36,7 +36,8 @@ frctrack/
   identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py appearance.py looks.py robot_pictures.py train_appearance.py locker.py tracklets.py inherit_labels.py
   output/      writer.py render.py
   analytics/   interactions.py field_map.py roles.py label_roles.py irl.py report.py
-  eval/        mot.py position.py sanity.py
+  eval/        mot.py position.py paths.py sanity.py
+app/           desktop app (`python -m app`): choose matches, process them, view results (app/README.md)
 tests/         sim.py (physical synthetic matches) + test_*.py
 runs/<match_key>/  (gitignored) outputs
 ```
@@ -174,10 +175,13 @@ lost, state 3, where it was last seen).
   decided what they can, a linear classifier is fitted to pictures of the firmly decided stretches of this match
   (features from a ResNet-34 trained to tell alliance partners apart, on teams outside the evaluation matches), each
   stretch is compared with the others (never with its own pictures), and the assignment is solved again with that
-  added. A team that is never read gets examples by elimination. Training needs no hand labels:
+  added. A team that is never read gets examples by elimination. A picture's features are averaged with those of
+  its mirror image. Training needs no hand labels:
   `collect-robot-pictures` takes the firmly named robots of finished runs.
 * Names are not shown where the stretch's own evidence points elsewhere (`hide_contradicted`), nor on a position that
-  is only held at the last detection (`tracking.name_held_s`).
+  is only held at the last detection (`tracking.name_held_s`), nor on a stretch with no bumper read while a teammate
+  has just vanished right beside the robot (`hidden_mate_m`, `hidden_mate_s`): one is probably behind the other, the
+  box may hold either, and both appearance and continuity can then follow the wrong one.
 * OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest
   run of colour-covered rows). Pretrained on synthetic bumper numbers, then fine-tuned on
   hand-verified real crops: per tracklet, three band crops are shown and the tracklet's team is
@@ -261,7 +265,7 @@ and locked fractions).
 ## 5. CLI
 
 Every command takes `--config PATH` and repeated `--set section.key=value` overrides (e.g.
-`--set detection.tta=true`, `--set detection.conf_low=0.05`).
+`--set detection.tta=false`, `--set detection.conf_low=0.05`).
 
 ```
 python -m frctrack harvest --years 2005-2026 [--pilot] [--crawl-only]   # bot-check aware (cool-downs)
@@ -325,15 +329,15 @@ Current results (2026-10-09, reader and identity rows 2026-12-10; held-out = `sp
 | Calibration | leave-one-out field-position error median 3.4 cm, p90 14 cm (549 tag/landmark groups, 51 events; 39 of 56 calibrated events refitted to searched tags, the rest show too few). Before the refit, on the 108 groups there then were: 6.4 cm, 41 cm. Several fits had been 25-65 px off at the end walls |
 | Auto calibration (keypoints v2) | 7/7 held-out events calibrated; field positions vs hand calibration median 0.19 m, p90 0.52 m (worst event median 0.50 m) |
 | Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
-| Bumper reader v5 (text transformer) | val top-1 0.935 (the earlier v3: 0.877); at quality ≥ 0.2 all reads right, 34% of them (v3: 27%) |
+| Bumper reader v6 (text transformer; v5 retrained with 29,372 more crops from 118 matches) | val top-1 0.961 (v5: 0.935, the earlier v3: 0.877); at quality ≥ 0.2 all reads right, 82% of them (v5: 34%, v3: 27%). In full runs with the extra detection pass, right team on the four hand-tracked matches 85.6% -> 86.4% |
 | In-video detection (104 random in-play frames of the 7 held-out matches, reviewer-boxed; 423 robots in the main field view) | pipeline output finds 90.3% (raw fused detector 89.1%) with tracker thresholds conf_high 0.1 / init_conf 0.2 / detector floor 0.05; the earlier settings (0.3 / 0.6 / 0.1) found 87.2%. Coverage 65.2% of 6 robot slots per in-play frame (61.3% before), team identity 93.1% (92.2%). Detection on still test frames (96%) overstates this: it counts inset robots and clearer frames. Target 97%; the remaining misses are small robots (<60 px: 84% found) and robots the detector scores below 0.1 or does not see |
-| Identity (labelled boxes) | 390 hand-labelled robot boxes (10 matches, none trained on), full runs: 96.9% shown with the correct team, 0.3% with a wrong one, 0.8% unnamed, 2.1% not found (reader v3 without appearance: 91.3% right, 4.1% wrong); synthetic suite 0 swaps / 200 scenarios |
-| Identity (full matches) | 4 matches with every robot hand-tracked, scored every 0.25 s within 1 m, mean of matches: position on the robot 90.2% of the time it is visible, right team 82.5%, wrong team 0.96%; main field view only: 93.3% / 85.5% / 0.97%, position error median 0.31 m, p90 0.58 m (before the camera refit: 88.9% / 81.3% / 1.05%, median 0.35 m). The identity settings were chosen while looking at these four, so they are optimistic |
-| Appearance model v1 | ResNet34, 22,822 pictures of 92 robots; no match scored above, and no team in one, is in it (three teams of held-out matches that are not scored are: `train-appearance` now leaves those out too) |
+| Identity (labelled boxes) | 390 hand-labelled robot boxes (10 matches, none trained on), full runs: 96.2% shown with the correct team, 0.3% with a wrong one, 1.0% unnamed, 2.6% not found. Without the extra detection pass (measured with reader v5): 97.4% / 0.3% / 0.3% / 2.1%. Reader v3 without appearance: 91.3% right, 4.1% wrong; synthetic suite 0 swaps / 200 scenarios |
+| Identity (full matches) | 4 matches with every robot hand-tracked, scored every 0.25 s within 1 m, mean of matches: position on the robot 90.6% of the time it is visible, right team 86.4%, wrong team 0.26%; main field view only: 93.3% / 89.1% / 0.26%, position error median 0.30 m, p90 0.55 m (before appearance v2, reader v6 and the extra detection pass: right 81.8%, wrong 1.05%). The identity settings were chosen while looking at these four, so they are optimistic |
+| Appearance model v2 | ResNet34, 105,670 pictures of 688 robots; no match scored above, and no team in one, is in it. Against v1 (22,822 pictures of 92 robots), with mirror averaging and `appearance_weight` 2, on the four hand-tracked matches: right team 81.8% -> 85.0%, wrong 1.05% -> 0.54% |
 | Roles | 251 labelled windows / 17 matches, grouped CV macro-F1: v1 0.486, v2 0.646, v2 + IRL 0.691 (IRL kept) |
 | Live score | overlay read at 2 Hz; 2026ksla final 143–95 read vs TBA 145–96 (TBA adds post-match adjustments) |
 | Scoring attribution | 2026ksla: 89% of score increases credited to robots in their scoring zone |
-| Tracker settings | static window 30 s (93.5% vs 93.1% at 10 s); visual following off (85% vs 96%); TTA, conf 0.05, tiles: more boxes, more false ones, identity worse |
+| Tracker settings | static window 30 s (93.5% vs 93.1% at 10 s); visual following off (85% vs 96%); conf 0.05, tiles: more boxes, more false ones, identity worse. TTA (`detection.tta`, on): on the four hand-tracked matches, with appearance v2, wrong team 0.54% -> 0.28% and right 85.0% -> 85.6%; on the labelled boxes slightly worse (380 -> 375 of 390 right); about twice as slow |
 
 Unit + synthetic tests: TBA parsing/manifest/resume/budget, config, match clock, calibration (camera
 fit, tags, floor map), Kalman/gating/cascade/coasting, locker, tracklets, analytics, 200-scenario

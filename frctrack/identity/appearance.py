@@ -67,10 +67,12 @@ class Embedder:
 
     @torch.no_grad()
     def __call__(self, pictures: list[np.ndarray], batch: int = 256) -> np.ndarray:
-        """Pictures (as from robot_picture) -> unit vectors (N, 1024)."""
+        """Pictures (as from robot_picture) -> unit vectors (N, 1024), each the mean over the picture and its
+        mirror image: that steadies the comparison, since a robot is seen from either side."""
         out = []
         for i in range(0, len(pictures), batch):
             x = torch.from_numpy(np.stack(pictures[i:i + batch])).to(self.device)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.device == "cuda"):
-                out.append(self.net.features(normalise(x)).float().cpu().numpy())
+                v = self.net.features(normalise(x)) + self.net.features(normalise(x.flip(2)))
+            out.append(F.normalize(v.float(), dim=1).cpu().numpy())
         return np.concatenate(out) if out else np.zeros((0, self.net.head.in_features), np.float32)

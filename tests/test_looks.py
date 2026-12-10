@@ -108,6 +108,23 @@ def test_a_name_the_stretch_itself_speaks_against_is_not_shown():
     assert (kept[:, 1] > 0).all()
 
 
+def test_no_name_without_a_read_where_a_teammate_has_just_vanished():
+    # Track 1's robot comes to half a metre from track 0 and is then lost. From there track 0 is a new stretch with
+    # only its pictures and its past to go by, and its box may hold either robot.
+    reads = _reads(0, range(0, 60), 0) + _reads(1, range(0, 60), 1) + _reads(2, range(0, 120), 2)
+    pos = np.zeros((120, 6, 2))
+    pos[:] = np.array([[3.0 * k, 0.0] for k in range(6)])
+    pos[40:, 1] = [0.5, 0.0]
+    log = _log(reads=reads, look=_pictures(lambda r, tid: tid), pos=pos)
+    log.matched[60:, 1] = False
+    log.reacquired[60, 0] = True
+    shown = tracklets.solve_identities(log, replace(CFG, hidden_mate_m=0.75), fps=20.0)[1]
+    assert (shown[70:, 0] == -1).all()
+    assert (shown[:40, 0] == 0).all() and (shown[:, 2] == 2).all()      # read stretches and others keep their names
+    for off in (CFG, replace(CFG, hidden_mate_m=0.3)):                  # rule off, or the teammate not that close
+        assert (tracklets.solve_identities(log, off, fps=20.0)[1][70:, 0] == 0).all()
+
+
 def test_looks_are_saved_with_the_track_log(tmp_path):
     log = _log(look=_pictures(lambda r, tid: tid))
     tracklets.save_log(log, tmp_path / "t.npz")
