@@ -33,7 +33,7 @@ frctrack/
   calibration/ field.py camera.py tags.py register.py reference.py manual.py homography.py
   detection/   dataset.py autolabel.py train_detector.py infer.py
   tracking/    kalman.py tracker.py reid.py smoother.py
-  identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py locker.py tracklets.py inherit_labels.py
+  identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py appearance.py looks.py robot_pictures.py train_appearance.py locker.py tracklets.py inherit_labels.py
   output/      writer.py render.py
   analytics/   interactions.py field_map.py roles.py label_roles.py irl.py report.py
   eval/        mot.py position.py sanity.py
@@ -158,6 +158,17 @@ lost, state 3, where it was last seen).
   numbers (99.8% on training crops, 26% on unseen teams). So at most 150 crops per robot are used, together with
   repainted copies (`renumber.py`): the number on a real bumper is replaced by a random one, and the copy is kept
   only when a trusted reader reads the new number.
+* Repeated views: a robot standing still shows the same view hundreds of times, and one misreading repeated would
+  outweigh everything else, so reads within `repeat_distance_m` of each other count as at most `repeat_reads`. The
+  bumpers are read every `read_every_n`-th frame only: neighbouring frames show the same view.
+* Appearance (`appearance.py`, `looks.py`): the three robots of an alliance look different. After the reads have
+  decided what they can, a linear classifier is fitted to pictures of the firmly decided stretches of this match
+  (features from a ResNet-34 trained to tell alliance partners apart, on teams outside the evaluation matches), each
+  stretch is compared with the others (never with its own pictures), and the assignment is solved again with that
+  added. A team that is never read gets examples by elimination. Training needs no hand labels:
+  `collect-robot-pictures` takes the firmly named robots of finished runs.
+* Names are not shown where the stretch's own evidence points elsewhere (`hide_contradicted`), nor on a position that
+  is only held at the last detection (`tracking.name_held_s`).
 * OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest
   run of colour-covered rows). Pretrained on synthetic bumper numbers, then fine-tuned on
   hand-verified real crops: per tracklet, three band crops are shown and the tracklet's team is
@@ -263,6 +274,8 @@ python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth
 python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM...]
 python -m frctrack renumber-crops [--checker v3 --workers]          # repainted reader training crops
 python -m frctrack train-reader [--name --init --epochs --batch --lr --synth --workers]
+python -m frctrack collect-robot-pictures --runs runs/K...          # -> data/crops/robots
+python -m frctrack train-appearance [--name --exclude K... --steps --workers]
 python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render] [--out DIR]
 python -m frctrack eval --run runs/K
 python -m frctrack reassign --run runs/K                            # re-solve identities from tracklog.npz
@@ -293,7 +306,7 @@ python -m frctrack label-roles | train-roles | validate-roles
 | 9 | Role timelines plausible; v2 beats v1 on held-out labelled windows |
 | 10 | Optional IRL: kept only if it beats roles v2 |
 
-Current results (2026-10-09; held-out = `splits/heldout.yaml`, never trained on):
+Current results (2026-10-09, reader and identity rows 2026-12-10; held-out = `splits/heldout.yaml`, never trained on):
 
 | Area | Result |
 |---|---|
@@ -302,9 +315,11 @@ Current results (2026-10-09; held-out = `splits/heldout.yaml`, never trained on)
 | Calibration | leave-one-out field-position error median 6.4 cm, p90 41 cm (108 tag/landmark groups, 15 events) |
 | Auto calibration (keypoints v2) | 7/7 held-out events calibrated; field positions vs hand calibration median 0.19 m, p90 0.52 m (worst event median 0.50 m) |
 | Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
-| OCR v3 | val top-1 0.877 (1.000 at quality ≥ 0.2, 27% of reads); gold crops 0.709 |
+| Bumper reader v5 (text transformer) | val top-1 0.935 (the earlier v3: 0.877); at quality ≥ 0.2 all reads right, 34% of them (v3: 27%) |
 | In-video detection (104 random in-play frames of the 7 held-out matches, reviewer-boxed; 423 robots in the main field view) | pipeline output finds 90.3% (raw fused detector 89.1%) with tracker thresholds conf_high 0.1 / init_conf 0.2 / detector floor 0.05; the earlier settings (0.3 / 0.6 / 0.1) found 87.2%. Coverage 65.2% of 6 robot slots per in-play frame (61.3% before), team identity 93.1% (92.2%). Detection on still test frames (96%) overstates this: it counts inset robots and clearer frames. Target 97%; the remaining misses are small robots (<60 px: 84% found) and robots the detector scores below 0.1 or does not see |
-| Identity (held-out) | 92.8% of 306 hand-labelled robot boxes (7 matches) shown with the correct team with vM1 (vA0 92.2%, old v2 93.1%; the boxes were drawn from v2's output, so the benchmark favours v2); right team among matched robots 96.6% (vA0 96.2%, v2 96.0%); synthetic suite 0 swaps / 200 scenarios |
+| Identity (labelled boxes) | 390 hand-labelled robot boxes (10 matches, none trained on), full runs: 96.4% shown with the correct team, 0.3% with a wrong one, 1.3% unnamed, 2.1% not found (reader v3 without appearance: 91.3% right, 4.1% wrong); synthetic suite 0 swaps / 200 scenarios |
+| Identity (full matches) | 4 matches with every robot hand-tracked, scored every 0.25 s within 1 m, mean of matches: position on the robot 88.9% of the time it is visible, right team 81.3%, wrong team 1.05%; main field view only: 92.0% / 84.3% / 1.10%. The identity settings were chosen while looking at these four, so they are optimistic. Reading every frame instead of every 3rd: 80.9% right, 0.82% wrong |
+| Appearance model v1 | ResNet34, 22,822 pictures of 92 robots; no match scored above, and no team in one, is in it (three teams of held-out matches that are not scored are: `train-appearance` now leaves those out too) |
 | Roles | 251 labelled windows / 17 matches, grouped CV macro-F1: v1 0.486, v2 0.646, v2 + IRL 0.691 (IRL kept) |
 | Live score | overlay read at 2 Hz; 2026ksla final 143–95 read vs TBA 145–96 (TBA adds post-match adjustments) |
 | Scoring attribution | 2026ksla: 89% of score increases credited to robots in their scoring zone |

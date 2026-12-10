@@ -24,6 +24,7 @@ from scipy.optimize import LinearConstraint, milp
 from scipy.sparse import lil_matrix
 
 from frctrack.config import IdentityConfig
+from frctrack.identity.looks import add_evidence, stretch_scores
 
 
 @dataclass
@@ -54,6 +55,7 @@ class TrackLog:
     reacquired: np.ndarray       # (F, 6) bool: re-acquired or released this frame
     jumped: np.ndarray | None = None   # (F, 6) bool: measurement far from the prediction
     reads: list[tuple[int, int, np.ndarray, float]] = field(default_factory=list)   # (row, tid, probs, quality)
+    looks: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None   # (row, tid, unit vector) of robot pictures
 
 
 def _long_coasts(coasting: np.ndarray, min_len: int) -> np.ndarray:
@@ -171,6 +173,24 @@ def _split_one(tl: Tracklet, cfg: IdentityConfig) -> list[Tracklet]:
     a.n_matched = int(round(tl.n_matched * frac))
     b.n_matched = tl.n_matched - a.n_matched
     return _split_one(a, cfg) + _split_one(b, cfg)
+
+
+def discount_repeats(tracklets: list[Tracklet], log: TrackLog, cfg: IdentityConfig) -> None:
+    """A robot that does not move shows the reader nearly the same view over and over, so a misreading repeats
+    hundreds of times. Reads while it stays within `repeat_distance_m` count as at most `repeat_reads`."""
+    if not cfg.repeat_reads:
+        return
+    for tl in tracklets:
+        if len(tl.reads) <= cfg.repeat_reads:
+            continue
+        anchor, groups = None, []
+        for r, lp in tl.reads:
+            p = log.pos[r, tl.tid]
+            if anchor is None or np.linalg.norm(p - anchor) > cfg.repeat_distance_m:
+                anchor = p
+                groups.append([])
+            groups[-1].append(lp)
+        tl.evidence = sum(min(1.0, cfg.repeat_reads / len(g)) * np.sum(g, axis=0) for g in groups)
 
 
 def assign(tracklets: list[Tracklet], unassigned_cost: float = 1.0, lock_p: float = 0.95,
@@ -310,13 +330,26 @@ def eliminate(team_idx: np.ndarray, born: np.ndarray, locked: np.ndarray, trackl
 def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
     """Tracklets, (F, 6) team index, confidence, locked and tracklet id for a whole match."""
     tracklets = build_tracklets(log, cfg, fps)
+    discount_repeats(tracklets, log, cfg)
     assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
+    if log.looks is not None and len(log.looks[0]) and cfg.appearance_weight > 0:
+        # Once more, with each stretch also compared with what each team looks like where the reads were sure.
+        rows, tids, vectors = log.looks
+        add_evidence(tracklets, stretch_scores(tracklets, vectors, rows, tids, log.n_frames, cfg), cfg)
+        assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
     team_idx, conf, locked = frame_identities(tracklets, log.n_frames)
     tracklet_id = np.full((log.n_frames, 6), -1)
     for k, tl in enumerate(tracklets):
         tracklet_id[tl.f0:tl.f1 + 1, tl.tid] = k
     if cfg.fill_by_elimination:
         eliminate(team_idx, log.born, locked, tracklets, tracklet_id)
+    if cfg.hide_contradicted:
+        # With three teams for three tracks, a stretch can be handed the team its own evidence points away from.
+        for tl in tracklets:
+            j = tl.team_idx
+            if j is not None and tl.n_reads and tl.evidence[j] < np.delete(tl.evidence, j).max():
+                rows_ = slice(tl.f0, tl.f1 + 1)
+                team_idx[rows_, tl.tid], conf[rows_, tl.tid], locked[rows_, tl.tid] = -1, 0.0, False
     return tracklets, team_idx, conf, locked, tracklet_id
 
 
@@ -324,16 +357,22 @@ def save_log(log: TrackLog, path) -> None:
     """tracklog.npz: everything the offline assignment needs, so identities can be re-solved
     (`frctrack reassign`) without re-running detection and OCR."""
     reads = log.reads
+    extra = {}
+    if log.looks is not None:
+        rows, tids, vectors = log.looks
+        extra = {"look_row": rows, "look_tid": tids, "look_vec": vectors.astype(np.float16)}
     np.savez_compressed(
         path, n_frames=log.n_frames, born=log.born, matched=log.matched, pos=log.pos, reacquired=log.reacquired,
         jumped=log.jumped if log.jumped is not None else np.zeros_like(log.born),
         read_row=np.array([r[0] for r in reads], int), read_tid=np.array([r[1] for r in reads], int),
         read_probs=np.array([r[2] for r in reads], float).reshape(len(reads), 3),
-        read_quality=np.array([r[3] for r in reads], float))
+        read_quality=np.array([r[3] for r in reads], float), **extra)
 
 
 def load_log(path) -> TrackLog:
     z = np.load(path)
     reads = [(int(r), int(t), p, float(q)) for r, t, p, q in
              zip(z["read_row"], z["read_tid"], z["read_probs"], z["read_quality"])]
-    return TrackLog(int(z["n_frames"]), z["born"], z["matched"], z["pos"], z["reacquired"], z["jumped"], reads)
+    looks = (z["look_row"], z["look_tid"], z["look_vec"].astype(np.float32)) if "look_row" in z else None
+    return TrackLog(int(z["n_frames"]), z["born"], z["matched"], z["pos"], z["reacquired"], z["jumped"], reads,
+                    looks)

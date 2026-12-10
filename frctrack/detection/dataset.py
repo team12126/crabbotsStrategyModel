@@ -22,6 +22,13 @@ def heldout_matches(data: Path) -> set[str]:
     f = data / "splits" / "heldout.yaml"
     return set(yaml.safe_load(f.read_text())["matches"]) if f.exists() else set()
 
+def eval_only_matches(data: Path) -> set[str]:
+    """Matches that are only scored (data/splits/eval_extra.yaml), on top of the held-out ones."""
+    f = data / "splits" / "eval_extra.yaml"
+    if not f.exists():
+        return set()
+    return set((yaml.safe_load(f.read_text()) or {}).get("matches", []))
+
 
 def label_dir(data: Path, round_name: str) -> Path:
     return data / "labels" / "detect" / round_name

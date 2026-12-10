@@ -62,14 +62,17 @@ def _segment(t, z, R, q_accel, max_speed, coast_tau_s, v_sigma) -> np.ndarray:
     return out
 
 
-def fill_gaps(tracks, max_speed: float, margin_m: float = 0.5, max_interp_s: float = 0.0, max_hold_s: float = 0.0):
+def fill_gaps(tracks, max_speed: float, margin_m: float = 0.5, max_interp_s: float = 0.0, max_hold_s: float = 0.0,
+              name_held_s: float = -1.0):
     """Offline positions while a robot is not detected (in place, on the per-frame table): a gap between two
     detections of the same team, reachable at `max_speed`, is interpolated linearly; any other gap (team
     changes, too far, or no later detection) holds the last detected position instead of extrapolating.
     A position far from any detection is a guess: gaps longer than `max_interp_s` are not interpolated, and a held
     position is reported for at most `max_hold_s` (0 = no limit), after which the robot has no position.
+    A held position may be where another robot now is, so it keeps its team only for `name_held_s` (-1 = no limit).
     Sets `pos_source`: 0 detected, 1 interpolated, 2 held at the last detection or unknown; vx/vy follow."""
     import numpy as np
+    import pandas as pd
 
     tracks["pos_source"] = np.where(tracks["is_coasting"].to_numpy(bool), 2, 0).astype(np.int8)
     for _, g in tracks.groupby("track_id"):
@@ -98,6 +101,13 @@ def fill_gaps(tracks, max_speed: float, margin_m: float = 0.5, max_interp_s: flo
         born = np.zeros(len(xy), bool)                       # from the first detection on
         if len(rows):
             born[rows[0]:] = True
+        if name_held_s >= 0 and len(rows):
+            last = np.maximum.accumulate(np.where(seen, t, -np.inf))
+            nameless = born & (src == 2) & ~seen & (t - last > name_held_s + 1e-9)
+            tracks.loc[idx[nameless], "team"] = pd.NA
+            for column, value in (("identity_confidence", 0.0), ("is_locked", False)):
+                if column in tracks:
+                    tracks.loc[idx[nameless], column] = value
         xy[~born] = np.nan                                   # not yet seen: stays unknown
         dt = np.gradient(t) if len(t) > 1 else np.ones_like(t)
         v = (np.gradient(xy, axis=0) if len(t) > 1 else np.zeros_like(xy)) / np.where(dt > 0, dt, np.inf)[:, None]

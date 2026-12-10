@@ -184,6 +184,7 @@ class TrackingConfig:
     smoother: str = "rts"
     max_interp_s: float = 0.0         # output: interpolate only across gaps up to this long (0 = any)
     max_hold_s: float = 0.0           # output: hold a lost robot's position at most this long (0 = forever)
+    name_held_s: float = -1.0         # output: a held position keeps its team this long (-1 = while it is held)
     follow_max_s: float = 0.0          # visual following of missed robots for up to this long (0 = off)
     follow_min_score: float = 0.6      # template match (normalised correlation) needed
     follow_r_scale: float = 4.0        # measurement variance multiplier for followed boxes
@@ -201,6 +202,7 @@ class IdentityConfig:
     ocr_model: str = "v1"              # data/models/ocr/<name>/best.pt
     bumper_min_px: int = 8             # bumper boxes shorter than this are not read
     crop_every_n: int = 3              # save every n-th bumper crop (OCR training data)
+    read_every_n: int = 1              # read the bumpers every n-th processed frame (neighbours show the same view)
     ocr_min_quality: float = 0.5
     log_p_floor: float = -4.0
     lock_p: float = 0.95
@@ -218,6 +220,17 @@ class IdentityConfig:
     evidence_split_min_reads: int = 4
     evidence_split_continuity: float = 0.0
     fill_by_elimination: bool = True
+    repeat_distance_m: float = 0.5      # reads while the robot stays this close are nearly one view of it ...
+    repeat_reads: int = 40              # ... and count together as at most this many reads (0 = no limit)
+    appearance_model: str = ""          # data/models/appearance/<name>/best.pt ("" = names from reads alone)
+    appearance_every_n: int = 3         # picture every matched robot each n-th processed frame
+    appearance_per_stretch: int = 12    # at most this many pictures speak for one stretch of a track
+    appearance_min_examples: int = 5    # a team needs this many pictures to be compared with
+    appearance_ridge: float = 0.001
+    appearance_weight: float = 1.0
+    appearance_temperature: float = 0.1
+    appearance_unknown: float = 0.33    # score of a team that has no pictures yet
+    hide_contradicted: bool = True      # do not show a name the stretch's own evidence speaks against
 
 
 @dataclass(frozen=True)

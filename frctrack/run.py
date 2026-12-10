@@ -17,6 +17,7 @@ from frctrack.config import Config, SeasonConfig
 from frctrack.detection.autolabel import in_masks
 from frctrack.detection.infer import Detector, StaticFilter
 from frctrack.detection.train_detector import detector_weight_list, detector_weights
+from frctrack.identity.appearance import Embedder, robot_picture
 from frctrack.identity.locker import IdentityLocker
 from frctrack.identity.ocr import load_reader
 from frctrack.identity.schedule import MatchSchedule
@@ -120,6 +121,14 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     ocr = load_reader(ocr_dir)
     if ocr is None:
         log.warning("no OCR model at %s: identities cannot be read", ocr_dir)
+    embedder = None
+    if cfg.identity.appearance_model:
+        weights = cfg.data / "models" / "appearance" / cfg.identity.appearance_model / "best.pt"
+        if weights.exists():
+            embedder = Embedder(weights)
+        else:
+            log.warning("no appearance model at %s: names come from the reads alone", weights)
+    look_row, look_tid, look_vec = [], [], []
     tracker = Tracker(cfg.tracking, space)
     follower = Follower(cfg.tracking.follow_max_s, cfg.tracking.follow_min_score) if cfg.tracking.follow_max_s > 0 else None
     locker = IdentityLocker(schedule, cfg.identity)
@@ -190,7 +199,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
                     cands.append(schedule.teams(tr.alliance))
                     tids.append(tr.track_id)
                     alls.append(tr.alliance)
-            if ocr is not None and crops:
+            if ocr is not None and crops and r % cfg.identity.read_every_n == 0:
                 for tid, res in zip(tids, ocr.score_batch(crops, cands, alls)):
                     reads[tid] = res
                     tl_reads.append((r, tid, *res))
@@ -201,6 +210,14 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
                     cv2.imwrite(str(p), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
                     crop_rows.append({"row": r, "frame": frame.idx, "track_id": tid,
                                       "crop_path": str(p.relative_to(cfg.data)), "quality": reads.get(tid, (None, np.nan))[1]})
+            if embedder is not None and r % cfg.identity.appearance_every_n == 0:
+                seen = [(tr.track_id, robot_picture(frame.image, tr.det.xyxy)) for tr in tracks
+                        if tr.det is not None and not tr.det.followed]
+                seen = [(tid, picture) for tid, picture in seen if picture is not None]
+                if seen:
+                    look_vec.extend(embedder([picture for _, picture in seen]))
+                    look_row.extend([r] * len(seen))
+                    look_tid.extend(tid for tid, _ in seen)
             locker.update(r, mt, reads, {tr.track_id: tr.pos.copy() if tr.born else None for tr in tracks})
             times.append(frame.t_s)
             tl_born.append([tr.born for tr in tracks])
@@ -232,6 +249,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     # Final identities: offline tracklet assignment.
     tlog = TrackLog(F, np.array(tl_born), np.array(tl_matched), np.array(tl_pos), np.array(tl_reacq),
                     reads=tl_reads, jumped=np.array(tl_jump))
+    if look_vec:
+        tlog.looks = (np.array(look_row), np.array(look_tid), np.stack(look_vec))
     save_log(tlog, out_dir / "tracklog.npz")
     tracklets, team_idx, conf, locked, tracklet_id = solve_identities(tlog, cfg.identity, reader.out_fps)
     # Positions: RTS smoothing per track over its measurements (filter output when disabled).
@@ -269,7 +288,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     df["is_locked"] = locked[rr, kk] & (ti >= 0)
     df["tracklet"] = tracklet_id[rr, kk]
     # Undetected stretches: interpolate between detections or hold, never drift, and only for so long.
-    fill_gaps(df, sc.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s)
+    fill_gaps(df, sc.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s,
+              name_held_s=cfg.tracking.name_held_s)
     write_tracks(df, out_dir)
     with open(out_dir / "identity_events.jsonl", "w") as f:
         for e in locker.events:

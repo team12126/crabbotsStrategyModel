@@ -556,6 +556,37 @@ def cmd_renumber(args) -> None:
           "repainted crops")
 
 
+def cmd_collect_robots(args) -> None:
+    from frctrack.identity.robot_pictures import collect
+
+    cfg = _setup(args)
+    for run in args.runs:
+        try:
+            print(run, collect(Path(run), cfg.data / "crops" / "robots", cfg.identity), "pictures")
+        except (OSError, KeyError, ValueError) as e:
+            print(run, "skipped:", type(e).__name__, e)
+
+
+def cmd_train_appearance(args) -> None:
+    from frctrack.detection.dataset import eval_only_matches, heldout_matches
+    from frctrack.harvest.manifest import Manifest
+    from frctrack.identity.schedule import get_schedule
+    from frctrack.identity.train_appearance import train
+
+    cfg = _setup(args)
+    skip = set(heldout_matches(cfg.data)) | eval_only_matches(cfg.data) | set(args.exclude)
+    manifest, teams = Manifest(cfg.manifest_path), set()
+    for match in sorted(skip):
+        try:
+            s = get_schedule(match, manifest)
+        except KeyError:
+            logging.getLogger(__name__).warning("%s is not in the manifest: its teams are not excluded", match)
+            continue
+        teams |= {int(t) for t in (*s.red, *s.blue)}
+    print(train(cfg.data / "models" / "appearance" / args.name, cfg.data / "crops" / "robots", skip, teams,
+                steps=args.steps, workers=args.workers))
+
+
 def cmd_inherit(args) -> None:
     from frctrack.identity.inherit_labels import bootstrap_labels, inherit, load_labels, write_match_labels
 
@@ -739,7 +770,8 @@ def cmd_reassign(args) -> None:
     from frctrack.tracking.smoother import fill_gaps
 
     space = cfg.tracking.field if meta.get("space") == "field" else cfg.tracking.pixel
-    fill_gaps(df, space.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s)
+    fill_gaps(df, space.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s,
+              name_held_s=cfg.tracking.name_held_s)
     write_tracks(df, run_dir)
     meta["n_tracklets"] = len(tracklets)
     meta["eval"] = evaluate_run(cfg, args, run_dir)
@@ -1239,6 +1271,18 @@ def main(argv: list[str] | None = None) -> None:
     rn.add_argument("--checker", default="v3", help="CRNN reader that must agree with each repainted crop")
     rn.add_argument("--workers", type=int, default=8)
     rn.set_defaults(func=cmd_renumber)
+
+    cr = sub.add_parser("collect-robot-pictures", help="pictures of the robots in finished runs (appearance training)")
+    cr.add_argument("--runs", nargs="+", required=True, help="run folders")
+    cr.set_defaults(func=cmd_collect_robots)
+
+    ta = sub.add_parser("train-appearance", help="train the model that tells robots apart by how they look")
+    ta.add_argument("--name", default="v1")
+    ta.add_argument("--exclude", nargs="*", default=[],
+                    help="more matches to keep out, besides the held-out and eval-only ones")
+    ta.add_argument("--steps", type=int, default=2500)
+    ta.add_argument("--workers", type=int, default=6)
+    ta.set_defaults(func=cmd_train_appearance)
 
     ih = sub.add_parser("inherit-ocr-labels", help="label a run's bumper crops from its decided identities")
     ih.add_argument("--run", required=True)
