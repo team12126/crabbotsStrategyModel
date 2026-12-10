@@ -144,3 +144,14 @@ def test_keypoint_labels_only_tags_facing_the_camera(field):
     pts = {k: np.array(v) for k, v in kp.items()}
     cam2, rms, region = fit_from_keypoints(pts, field, (1280, 720))
     assert rms < 1.0 and np.linalg.norm(cam2.position() - cam.position()) < 0.2
+
+
+def test_robot_centre_moves_away_from_the_camera():
+    from frctrack.run import robot_centre
+
+    cam = np.array([8.0, -9.0])
+    assert np.allclose(robot_centre(np.array([8.0, 3.0]), cam, 0.4), [8.0, 3.4])
+    z = np.array([2.0, 2.0])
+    c = robot_centre(z, cam, 0.4)
+    assert np.isclose(np.linalg.norm(c - z), 0.4)
+    assert np.isclose(np.linalg.norm(c - cam), np.linalg.norm(z - cam) + 0.4)

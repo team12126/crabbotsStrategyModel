@@ -132,6 +132,7 @@ class CalibrationConfig:
     ransac_reproj_px: float = 4.0
     max_reproj_px: float = 8.0
     field_margin_m: float = 0.5
+    centre_offset_m: float = 0.0      # reported position = this far beyond the bumper's near edge (robot centre)
 
 
 @dataclass(frozen=True)

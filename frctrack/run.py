@@ -153,7 +153,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             else:
                 calib = calibrator.update(frame.image, cut)
                 calib_ok += calib.valid
-                measure = _field_measure(calib, field, sc.meas_sigma, margin) if calib.valid else None
+                measure = _field_measure(calib, field, sc.meas_sigma, margin,
+                                         cfg.calibration.centre_offset_m) if calib.valid else None
                 if calib.valid and (cut or r % cfg.calibration.fixed_every_n == 0):
                     calib_rows.append({"frame": frame.idx, "ref": calib.ref.name, "M": calib.floor.M.round(6).tolist()})
             fun["in_field"] = sum(d.conf >= hi and (measure is None or measure(d) is not None) for d in dets) if measure is not None else 0
@@ -331,7 +332,14 @@ def envelope_ratio(floor, ground_px: np.ndarray, box: np.ndarray, z: np.ndarray)
     return float((box[3] - box[1]) / max(1.0, box[3] - tops.min()))
 
 
-def _field_measure(calib, field: Field, sigma_px: float, margin: float):
+def robot_centre(z: np.ndarray, cam_xy: np.ndarray, offset_m: float) -> np.ndarray:
+    """The robot's centre from `z`, where the near edge of its bumper meets the carpet: `offset_m` further
+    from the camera along the line of sight."""
+    d = z - cam_xy
+    return z + offset_m * d / max(1e-6, float(np.linalg.norm(d)))
+
+
+def _field_measure(calib, field: Field, sigma_px: float, margin: float, centre_offset_m: float = 0.0):
     def measure(d):
         p = d.ground_px
         if not calib.usable(p[None])[0]:
@@ -343,5 +351,6 @@ def _field_measure(calib, field: Field, sigma_px: float, margin: float):
             return None
         if envelope_ratio(calib.floor, p, d.xyxy, z) > MAX_ENVELOPE_RATIO:
             return None
-        return z, R
+        # The checks above are about the near edge (the pixel's point); the position reported is the centre.
+        return robot_centre(z, calib.floor.cam.position()[:2], centre_offset_m), R
     return measure

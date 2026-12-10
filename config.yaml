@@ -57,6 +57,7 @@ calibration:
   ransac_reproj_px: 4.0
   max_reproj_px: 8.0
   field_margin_m: 0.5                # projected points further outside the field are rejected
+  centre_offset_m: 0.35             # report the robot's centre, this far beyond the bumper's near edge (0 = off)
 
 detection:
   weights: vM1+vA0                       # data/models/detector/<weights>/best.pt used by run/autolabel
