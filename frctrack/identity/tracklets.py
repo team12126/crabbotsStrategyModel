@@ -12,8 +12,8 @@ decided per tracklet with all of its reads, before and after:
   tracklets having distinct teams (scipy milp). Leaving a tracklet unassigned costs per matched
   frame, so only coast-only (or duplicate) pieces stay unassigned;
 * unassigned pieces then inherit the neighbouring team of their track when no other track shows it.
-* finally, per frame, an undecided track whose two alliance partners show the other two teams gets
-  the remaining one (each alliance has exactly 3 slots for its 3 robots).
+* finally, per frame, an undecided track whose two alliance partners are firmly read as the other two
+  teams gets the remaining one (each alliance has exactly 3 slots for its 3 robots).
 """
 from __future__ import annotations
 
@@ -286,19 +286,25 @@ def frame_identities(tracklets: list[Tracklet], n_frames: int) -> tuple[np.ndarr
     return team, conf, locked
 
 
-def eliminate(team_idx: np.ndarray, born: np.ndarray) -> None:
-    """Per frame and alliance (3 slots for 3 robots): a born track without a team whose two alliance
-    partners show the other two teams gets the remaining team (in place)."""
+def eliminate(team_idx: np.ndarray, born: np.ndarray, locked: np.ndarray, tracklets: list[Tracklet],
+              tracklet_id: np.ndarray, contradiction: float = 3.0) -> None:
+    """Per frame and alliance (3 slots for 3 robots): a born track without a team gets the remaining one when both
+    partners show the other two teams firmly (locked) and its own reads do not contradict it (in place). With a
+    partner's name unsure, the third is more often wrong than right, so that robot stays unnamed."""
     for base in (0, 3):
         t = team_idx[:, base:base + 3]
-        b = born[:, base:base + 3]
-        undecided = b & (t < 0)
-        rows = np.where(undecided.sum(axis=1) == 1)[0]
-        for r in rows:
-            shown = t[r][t[r] >= 0]
-            if len(shown) == 2 and len(set(shown.tolist())) == 2:
-                k = int(np.argmax(undecided[r]))
-                t[r, k] = 3 - int(shown.sum())
+        undecided = born[:, base:base + 3] & (t < 0)
+        for r in np.where(undecided.sum(axis=1) == 1)[0]:
+            k = int(np.argmax(undecided[r]))
+            partners = [i for i in range(3) if i != k]
+            shown = t[r, partners]
+            if shown.min() < 0 or shown[0] == shown[1] or not locked[r, [base + i for i in partners]].all():
+                continue
+            j = 3 - int(shown.sum())
+            n = tracklet_id[r, base + k]
+            if n >= 0 and tracklets[n].n_reads and tracklets[n].evidence.max() - tracklets[n].evidence[j] > contradiction:
+                continue
+            t[r, k] = j
 
 
 def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
@@ -306,11 +312,11 @@ def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
     tracklets = build_tracklets(log, cfg, fps)
     assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
     team_idx, conf, locked = frame_identities(tracklets, log.n_frames)
-    if cfg.fill_by_elimination:
-        eliminate(team_idx, log.born)
     tracklet_id = np.full((log.n_frames, 6), -1)
     for k, tl in enumerate(tracklets):
         tracklet_id[tl.f0:tl.f1 + 1, tl.tid] = k
+    if cfg.fill_by_elimination:
+        eliminate(team_idx, log.born, locked, tracklets, tracklet_id)
     return tracklets, team_idx, conf, locked, tracklet_id
 
 

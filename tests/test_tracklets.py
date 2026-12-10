@@ -145,14 +145,21 @@ def test_no_reads_with_frequent_coasts_no_identity():
 
 
 def test_elimination_fills_the_remaining_team():
-    from frctrack.identity.tracklets import eliminate
+    from frctrack.identity.tracklets import Tracklet, eliminate
 
     team = np.array([[0, 1, -1, -1, -1, -1],     # red: 0, 1 shown -> slot 2 gets 2
                      [0, -1, -1, 2, 0, -1],      # red: two undecided -> unchanged; blue: slot 5 gets 1
-                     [1, 1, -1, -1, -1, -1]])    # duplicate team shown -> unchanged
-    born = np.ones((3, 6), bool)
-    born[1, 5] = True
-    eliminate(team, born)
+                     [1, 1, -1, -1, -1, -1],     # duplicate team shown -> unchanged
+                     [0, 1, -1, -1, -1, -1],     # a partner not firmly read -> unchanged
+                     [0, 1, -1, -1, -1, -1]])    # slot 2's own reads say otherwise -> unchanged
+    born = np.ones((5, 6), bool)
+    locked = team >= 0
+    locked[3, 1] = False
+    own = Tracklet(2, "red", 4, 4, np.array([0.0, -8.0, -8.0]), n_reads=3)
+    tracklet_id = np.full((5, 6), -1)
+    tracklet_id[4, 2] = 0
+    eliminate(team, born, locked, [own], tracklet_id)
     assert team[0].tolist() == [0, 1, 2, -1, -1, -1]
     assert team[1].tolist() == [0, -1, -1, 2, 0, 1]
     assert team[2].tolist() == [1, 1, -1, -1, -1, -1]
+    assert team[3].tolist() == team[4].tolist() == [0, 1, -1, -1, -1, -1]
