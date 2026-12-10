@@ -268,7 +268,8 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     df["identity_confidence"] = np.where(ti >= 0, conf[rr, kk], 0.0)
     df["is_locked"] = locked[rr, kk] & (ti >= 0)
     df["tracklet"] = tracklet_id[rr, kk]
-    fill_gaps(df, sc.max_speed)          # undetected stretches: interpolate between detections or hold, never drift
+    # Undetected stretches: interpolate between detections or hold, never drift, and only for so long.
+    fill_gaps(df, sc.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s)
     write_tracks(df, out_dir)
     with open(out_dir / "identity_events.jsonl", "w") as f:
         for e in locker.events:

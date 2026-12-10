@@ -71,8 +71,9 @@ def test_recording_states_labels_and_positions():
     for f in range(20):                                   # 2 s at 10 fps, 6 slots
         for k in range(6):
             born = k != 5 or f >= 10                      # slot 5 appears after 1 s
+            lost = k == 2 and f >= 15                     # slot 2 has no position for the last 0.5 s
             rows.append({"frame": f, "match_time_s": f / 10, "track_id": k, "alliance": "red" if k < 3 else "blue",
-                         "x_m": 1.0 + k if born else np.nan, "y_m": 2.0 if born else np.nan,
+                         "x_m": 1.0 + k if born and not lost else np.nan, "y_m": 2.0 if born and not lost else np.nan,
                          "team": (100 + k) if born and (k != 0 or f >= 5) else pd.NA, "is_coasting": k == 1})
     t = pd.DataFrame(rows).astype({"team": "Int64"})
     meta = {"match_key": "2026test_qm1", "schedule": {"red": [100, 101, 102], "blue": [103, 104, 105]},
@@ -85,6 +86,7 @@ def test_recording_states_labels_and_positions():
     assert r["format"] == "frctrack-recording" and r["n"] == 20 and len(rb) == 6
     assert rb[0]["state"][0] == "1" and rb[1]["state"][0] == "2" and rb[5]["state"][:10] == "0" * 10
     assert rb[2]["x"][-1] == 300 and rb[5]["x"][0] == 600                    # cm; held before first seen
+    assert rb[2]["state"][13] == "1" and rb[2]["state"][15:] == "3" * 5 and rb[2]["teams"][-1][1] == "102"     # lost, still named
     assert rb[0]["teams"][0] == [0, "?"] and rb[0]["teams"][-1][1] == "100" and rb[5]["teams"][0] == [0, ""]
     assert r["match"]["final"]["red"] == {"total": 50, "auto": 10, "teleop": None, "fouls": None, "rp": 2}
     assert r["match"]["final"]["blue"]["auto"] == 5 and r["roles"][0]["role"] == "offensive" and r["score"] is None

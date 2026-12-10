@@ -250,7 +250,7 @@ function seek(t) {
   const f = tNow * R.hz, i0 = Math.floor(f), i1 = Math.min(i0 + 1, R.n - 1), a = f - i0;
   robots.forEach((r, k) => {
     const d = r.d, st = +d.state[i0];
-    r.g.visible = st !== 0;     // 3: lost for > 2 s, a faint ghost at the last detection
+    r.g.visible = st !== 0;     // 3: lost, a faint ghost at the last detection
     const x = (d.x[i0] + (d.x[i1] - d.x[i0]) * a) / 100, y = (d.y[i0] + (d.y[i1] - d.y[i0]) * a) / 100;
     r.g.position.set(x, y, 0); setOpacity(r, st === 3 ? 0.12 : st === 2 ? 0.3 : 1);
     const team = teamAt(d, i0); setLabel(r.label, team && st === 3 ? team + " (last seen)" : team, st >= 2);

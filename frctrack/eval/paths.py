@@ -138,6 +138,28 @@ def score_samples(paths: list[RobotPath], tracks: pd.DataFrame, radius_m: float 
     return pd.DataFrame(rows)
 
 
+def reported_on_robot(paths: list[RobotPath], tracks: pd.DataFrame, radius_m: float = 1.0, step_s: float = 0.25,
+                      max_gap_s: float = 1.0, slots: int = 6) -> tuple[int, int, int]:
+    """The other side of "tracked": how many of the positions the run reports are on a real robot, at the grid
+    times where every hand-tracked robot has a known position. A robot without a ground-truth file excuses one
+    unmatched report. Returns (on a robot, reported, slot-times)."""
+    run = RunRobots(tracks)
+    on = reported = times = 0
+    for frame in sorted({p.frames[i] for p in paths for i in p.samples(step_s)}):
+        truth = np.array([p.at(frame, max_gap_s) for p in paths])
+        if not run.covers(frame) or not np.isfinite(truth).all():
+            continue
+        xy = run.at(frame)[0]
+        xy = xy[np.isfinite(xy[:, 0])]
+        dist = np.linalg.norm(truth[:, None] - xy[None], axis=2)
+        a, b = linear_sum_assignment(np.where(dist <= radius_m, dist, 1e6))
+        hit = int((dist[a, b] <= radius_m).sum())
+        on += hit + min(slots - len(paths), len(xy) - hit)
+        reported += len(xy)
+        times += 1
+    return on, reported, times * slots
+
+
 def summarise(samples: pd.DataFrame) -> dict:
     """Shares of robot time (tracked = right + wrong + unnamed) and position error of tracked samples.
     `tracked` is the mean over robots; the other shares are pooled over samples."""

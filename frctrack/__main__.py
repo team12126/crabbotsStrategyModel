@@ -717,7 +717,7 @@ def cmd_reassign(args) -> None:
     from frctrack.tracking.smoother import fill_gaps
 
     space = cfg.tracking.field if meta.get("space") == "field" else cfg.tracking.pixel
-    fill_gaps(df, space.max_speed)
+    fill_gaps(df, space.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s)
     write_tracks(df, run_dir)
     meta["n_tracklets"] = len(tracklets)
     meta["eval"] = evaluate_run(cfg, args, run_dir)
@@ -1097,23 +1097,28 @@ def cmd_score_paths(args) -> None:
     """Score finished runs against full-match hand-tracked robot paths (see eval/paths.py)."""
     import pandas as pd
 
-    from frctrack.eval.paths import load_paths, report, score_samples
+    from frctrack.eval.paths import load_paths, report, reported_on_robot, score_samples
     from frctrack.output.writer import read_tracks
+
+    def positions(on: int, reported: int, slot_times: int) -> dict:
+        return {"positions_reported": reported / max(1, slot_times), "reported_on_robot": on / max(1, reported)}
 
     cfg = _setup(args)
     runs = args.runs or cfg.paths.runs
     matches = args.matches or sorted(d.name for d in args.gt.iterdir() if d.is_dir())
-    out, pooled = {"matches": {}}, []
+    out, pooled, counts = {"matches": {}}, [], []
     for match in matches:
         if not (runs / match / "tracks.parquet").exists():
             print(f"! {match}: no run in {runs}")
             continue
-        s = score_samples(load_paths(args.gt / match), read_tracks(runs / match), args.radius_m, args.step_s)
-        out["matches"][match] = report(s)
+        paths, tracks = load_paths(args.gt / match), read_tracks(runs / match)
+        s = score_samples(paths, tracks, args.radius_m, args.step_s)
+        counts.append(reported_on_robot(paths, tracks, args.radius_m, args.step_s))
+        out["matches"][match] = report(s) | positions(*counts[-1])
         pooled.append(s.assign(match=match))
     if not pooled:
         raise SystemExit("nothing to score")
-    out["all_matches"] = report(pd.concat(pooled, ignore_index=True))
+    out["all_matches"] = report(pd.concat(pooled, ignore_index=True)) | positions(*map(sum, zip(*counts)))
     text = json.dumps(out, indent=2)
     if args.json:
         args.json.write_text(text, encoding="utf-8")

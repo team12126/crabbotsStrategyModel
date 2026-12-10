@@ -65,6 +65,7 @@ def build(tracks: pd.DataFrame, meta: dict, length: float, width: float, hz: flo
             for i in range(1, len(held)):
                 run[i] = run[i - 1] + 1 if held[i] else 0
             state[held & (run > 2 * hz)] = 3
+        state[~seen & np.logical_or.accumulate(seen)] = 3     # no position any more: lost, shown where last seen
         if seen.any():                      # hold the last known position; before the first, the first one
             idx = np.where(seen, np.arange(len(t)), -1)
             idx = np.maximum.accumulate(idx)

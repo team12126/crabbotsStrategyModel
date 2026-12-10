@@ -89,6 +89,8 @@ tracking:
   dup_s: 0.5                         # two tracks overlapping this long: the staler one is released
   lost_s: 0.5                        # a track unmatched this long may re-acquire an unclaimed robot of its alliance
   smoother: rts
+  max_interp_s: 3.0                  # output: interpolate between detections only across gaps up to this long
+  max_hold_s: 1.0                    # output: report a lost robot at its last detection this long, then no position
 
 identity:
   ocr_model: v3                      # data/models/ocr/<name>/best.pt (trained on hand-verified crops)

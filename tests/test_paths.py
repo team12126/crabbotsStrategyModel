@@ -61,3 +61,16 @@ def test_grid_ignores_annotation_density_and_unprocessed_time(tmp_path):
     assert len(s) == 61                                            # 0 to 15 s, one sample per 0.25 s
     assert (~s["processed"]).sum() == report(s)["unprocessed_samples"] == 20
     assert np.nanmax(s["error_m"]) < 1e-9
+
+
+def test_reported_positions_on_a_real_robot(tmp_path):
+    from frctrack.eval.paths import reported_on_robot
+
+    for team, path in ((11, a), (22, b)):
+        write_gt(tmp_path, team, path, range(0, 600, 3))
+    run = tracks([(0, 11, a),                                    # on a robot
+                  (1, 22, lambda f: (1.0, 7.0)),                 # nowhere near one
+                  (2, 33, lambda f: (float("nan"), 0.0))])       # no position
+    on, reported, slot_times = reported_on_robot(load_paths(tmp_path), run, slots=2)
+    assert reported == slot_times and on == reported // 2
+    assert reported_on_robot(load_paths(tmp_path), run, slots=3)[0] == reported   # an unlabelled robot excuses one

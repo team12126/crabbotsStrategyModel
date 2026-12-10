@@ -166,3 +166,25 @@ def test_fill_gaps_interpolates_same_robot_and_holds_otherwise():
     assert x[0] == [0, 0.5, 1.0, 1.5, 2, 2] and src[0] == [0, 1, 1, 1, 0, 0]
     assert x[1] == [0, 0, 0, 0, 2, 2] and src[1] == [0, 2, 2, 2, 0, 0]
     assert x[2] == [0] * 6 and src[2] == [0, 2, 2, 2, 2, 2]
+
+
+def test_fill_gaps_stops_guessing_after_a_while():
+    import pandas as pd
+
+    from frctrack.tracking.smoother import fill_gaps
+
+    t = np.arange(0, 3.0, 0.5)
+    rows = []
+    for k, (xs, coast) in enumerate([([0, 9, 9, 9, 2, 2], [0, 1, 1, 1, 0, 0]),      # seen again after 2 s
+                                     ([0, 9, 9, 9, 9, 9], [0, 1, 1, 1, 1, 1])]):    # never seen again
+        for i in range(len(t)):
+            rows.append({"frame": i, "track_id": k, "match_time_s": t[i], "x_m": float(xs[i]), "y_m": 0.0,
+                         "vx": 0.0, "vy": 0.0, "is_coasting": bool(coast[i]), "team": 5})
+    table = pd.DataFrame(rows).astype({"team": "Int64"})
+    short = fill_gaps(table.copy(), 5.0, max_interp_s=1.0, max_hold_s=0.5)          # the gap is too long to bridge
+    x = {k: g.sort_values("frame")["x_m"].fillna(-1).tolist() for k, g in short.groupby("track_id")}
+    assert x[0] == [0, 0, -1, -1, 2, 2] and x[1] == [0, 0, -1, -1, -1, -1]
+    long = fill_gaps(table.copy(), 5.0, max_interp_s=3.0, max_hold_s=0.5)
+    assert long[long["track_id"] == 0].sort_values("frame")["x_m"].tolist() == [0, 0.5, 1.0, 1.5, 2, 2]
+    again = fill_gaps(short.copy(), 5.0, max_interp_s=3.0, max_hold_s=0.5)           # re-solving identities refills
+    assert again[again["track_id"] == 0].sort_values("frame")["x_m"].tolist() == [0, 0.5, 1.0, 1.5, 2, 2]

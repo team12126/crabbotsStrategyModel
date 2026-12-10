@@ -111,7 +111,7 @@ def render_video(video: Path, tracks, out_path: Path, fps: float, title: str = "
         g = by_frame[frame.idx]
         items = []
         for r in g.itertuples():
-            if r.x_m != r.x_m:          # NaN: unborn
+            if r.x_m != r.x_m:          # NaN: not seen yet, or lost
                 continue
             # Held at the last detection (not seen, no later detection to interpolate to): drawn for
             # HOLD_DRAW_S, then not at all - a box on empty carpet is worse than none.

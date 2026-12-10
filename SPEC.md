@@ -142,7 +142,9 @@ follow_max_s; followed boxes must pass the gate, never take another detection's 
 by OCR, and count with inflated measurement noise. Offline RTS smoothing of positions; then, while a robot is not detected, its position is interpolated
 between the detections before and after when both carry the same team and the distance is reachable
 at max speed, else held at the last detection (`pos_source` 0 detected / 1 interpolated / 2 held);
-the video stops drawing a held robot after 2 s, recordings mark it as lost (state 3).
+gaps longer than max_interp_s are not interpolated, and a held position is reported for at most
+max_hold_s, after which the robot has no position (the video stops drawing it; recordings mark it as
+lost, state 3, where it was last seen).
 
 **Identity.**
 * OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest
