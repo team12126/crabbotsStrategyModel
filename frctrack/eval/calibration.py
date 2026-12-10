@@ -29,12 +29,16 @@ def loo_errors(ref: Reference, known3d: dict[str, np.ndarray], min_groups: int =
     if len(groups) < min_groups:
         return []
     centre = (ref.camera.cx, ref.camera.cy)
+    middle = (ref.region.min(axis=0) + ref.region.max(axis=0)) / 2
+    fitted = bool(np.abs(middle - centre).max() > 1.0)       # the principal point was solved for: solve again
+    if fitted:
+        centre = tuple(middle.tolist())
     width = float(np.ptp(ref.region[:, 0]))
     out = []
     for g, keys in groups.items():
         rest = {k: v for k, v in ref.points.items() if k.split("_")[0] != g}
         try:
-            cam, _ = fit_camera(rest, known3d, ref.lines, centre, width_px=width)
+            cam, _ = fit_camera(rest, known3d, ref.lines, centre, width_px=width, fit_centre=fitted)
         except ValueError:
             continue
         horiz, reproj = [], []

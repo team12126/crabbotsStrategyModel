@@ -517,6 +517,51 @@ def cmd_calibrate(args) -> None:
           f"overlay -> {out}")
 
 
+def cmd_refine_calibration(args) -> None:
+    """Refit each event reference to the field tags found by their expected appearance (tag_search.py),
+    which includes the small ones on the end walls. The original file is kept as <name>.json.orig."""
+    import numpy as np
+
+    from frctrack.calibration.reference import calib_dir, load_references
+    from frctrack.calibration.register import Registrar
+    from frctrack.calibration.tag_search import median_view, refine
+    from frctrack.ingest.video import VideoReader
+
+    cfg = _setup(args)
+    for ev in args.events or sorted(p.name for p in (cfg.data / "calib").iterdir() if p.is_dir()):
+        year = int(ev[:4])
+        videos = sorted((cfg.data / "videos" / str(year) / ev).glob("*.mp4"))
+        refs = load_references(cfg.data, ev)
+        if not videos or not refs:
+            print(f"{ev}: skipped, no kept video or no reference")
+            continue
+        field = _field(args, year)
+        for ref in refs:
+            own = ref.name.rsplit("_t", 1)[0]
+            reader = VideoReader(next((v for v in videos if v.stem == own), videos[0]))
+            times = np.linspace(0.12, 0.88, args.frames) * reader.duration_s
+            view = median_view([reader.frame_at(t).image for t in times], ref.image,
+                               Registrar(ref.image, min_inliers=cfg.calibration.min_inliers))
+            out = refine(view, ref.camera, field.apriltags, field.points3d, ref.region)
+            if out is None:
+                print(f"{ev} {ref.name}: kept as it is, too few tags found to refit")
+                continue
+            cam, rms, points = out
+            off = [float(np.linalg.norm(ref.camera.project(field.points3d[k][None])[0] - v)) for k, v in points.items()]
+            print(f"{ev} {ref.name}: {len(points)} tags. The stored camera was {np.median(off):.1f} px from them "
+                  f"(worst {max(off):.1f}); refitted: rms {rms:.1f} px, k1 {cam.k1:+.3f}, principal point "
+                  f"({cam.cx:.0f}, {cam.cy:.0f})")
+            if args.dry_run:
+                continue
+            f = calib_dir(cfg.data, ev) / f"{ref.name}.json"
+            backup = f.with_suffix(".json.orig")
+            if not backup.exists():
+                backup.write_bytes(f.read_bytes())
+            d = json.loads(f.read_text())
+            d.update(camera=cam.to_json(), rms_px=rms, points=points, lines={})
+            f.write_text(json.dumps(d, indent=2))
+
+
 def cmd_train_ocr(args) -> None:
     import pandas as pd
 
@@ -1118,6 +1163,8 @@ def cmd_event(args) -> None:
     if not load_references(cfg.data, args.event) and have:
         subprocess.run([*py, "calibrate", "--match", have[0], "--t", str(args.calib_t), "--keypoints", args.keypoints],
                        check=False)
+        if load_references(cfg.data, args.event):           # the predicted points are rough: refit to the tags
+            subprocess.run([*py, "refine-calibration", "--events", args.event], check=False)
     if not load_references(cfg.data, args.event):
         raise SystemExit(f"{args.event} is not calibrated: run 'calibrate' by hand, then re-run this command")
     for key in have:
@@ -1302,6 +1349,12 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--name")
     c.add_argument("--keypoints", help="automatic: field keypoint model data/models/keypoints/<name>")
     c.set_defaults(func=cmd_calibrate)
+
+    rc = sub.add_parser("refine-calibration", help="refit event calibrations to the tags found by appearance")
+    rc.add_argument("--events", nargs="*", help="default: every calibrated event")
+    rc.add_argument("--frames", type=int, default=40, help="frames sampled for the robot-free median view")
+    rc.add_argument("--dry-run", action="store_true", help="report only")
+    rc.set_defaults(func=cmd_refine_calibration)
 
     r = sub.add_parser("run", help="process one match video into runs/<match_key>/")
     r.add_argument("--video", type=Path)

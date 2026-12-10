@@ -30,7 +30,7 @@ frctrack/
   __main__.py config.py env.py run.py
   harvest/     tba.py manifest.py select.py download.py quality.py survey.py
   ingest/      video.py cuts.py match_clock.py sample_frames.py
-  calibration/ field.py camera.py tags.py register.py reference.py manual.py homography.py
+  calibration/ field.py camera.py tags.py tag_search.py register.py reference.py manual.py homography.py
   detection/   dataset.py autolabel.py train_detector.py infer.py
   tracking/    kalman.py tracker.py reid.py smoother.py
   identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py appearance.py looks.py robot_pictures.py train_appearance.py locker.py tracklets.py inherit_labels.py
@@ -88,7 +88,7 @@ Robust medians give auto and teleop starts → `match_time_s` and `period`. `--m
 overrides. Videos without an overlay (phone/fisheye) are not processed.
 
 **Calibration.** Per event (fixed broadcast rig), one or more reference views. A pinhole camera
-(f, R, t, radial k1; principal point = view centre) is fitted to: AprilTag corners detected
+(f, R, t, radial k1; principal point = view centre, until refined) is fitted to: AprilTag corners detected
 automatically over ~40 frames (pupil-apriltags + OpenCV, medians, stability-filtered; poses from
 the WPILib field layout), hand-marked tag centres where tags are too small, and points along the
 centre-line tape (peak-snapped). Fits are rejected unless the camera position is plausible (2-40 m high, off the carpet). Per frame,
@@ -101,6 +101,15 @@ Automatic calibration (`calibration/keypoints.py`): a YOLO detector finds named 
 centres, config landmarks; one class per point, both seasons; a pose head failed to localise 82 points) on frames around a chosen time; their medians are
 fitted like hand-marked points. Training labels are projected from already-calibrated events' registered
 frames (tags only when facing the camera); held-out events are never used for training.
+
+Refinement (`calibration/tag_search.py`, `refine-calibration`): marked or predicted points sit mostly in the
+middle of the field, and a broadcast view cut out of a larger picture has its principal point far from the
+view's centre, so a fit can be good where it was marked and tens of pixels off at the end walls. With that
+camera as a start, every tag facing it is searched for by its expected appearance (the printed pattern warped
+into place) on the median of ~40 registered frames, which finds tags too small to decode; the camera and its
+principal point are then fitted to those, three times over. It is applied only when at least 8 tags spread over
+the view agree (rms <= 3 px); the previous file is kept as `<name>.json.orig`. The `event` command runs it after
+automatic calibration.
 
 Video decoding: sparse passes (clock, live score, sampling) use the GPU's decoder (ffmpeg -hwaccel cuda,
 only kept frames copied back; `FRCTRACK_GPU_DECODE=0` disables); every-frame passes decode on the CPU.
@@ -269,6 +278,7 @@ python -m frctrack review-batch --name B --n 600 [--heldout]        # candidates
 python -m frctrack review-apply --names B... --round rC             # verdicts -> clean round
 python -m frctrack calibrate --match K --t S [--auto] [--points JSON] [--keypoints v1]
 python -m frctrack keypoint-dataset | train-keypoints | eval-keypoint-calibration --events E...
+python -m frctrack refine-calibration [--events E... --frames --dry-run]   # refit cameras to the tags
 python -m frctrack event --event E [--quals-only]                  # download, auto-calibrate, track, profile
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]
 python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM...]
@@ -312,13 +322,13 @@ Current results (2026-10-09, reader and identity rows 2026-12-10; held-out = `sp
 |---|---|
 | Harvest | 2,559 events / 220,587 matches crawled (2005–2026), 3,144 selected; harvest continues through YouTube bot-check cool-downs |
 | Detector (reviewed test set `tT`: 103 held-out frames, 479 robots both reviewers boxed) | vM1 (YOLO11m, 50 epochs on ~1,230 reviewed frames x3 + 3,228 tracker-mined frames) mAP50-95 0.677, robots found 89% / correct 97% at conf 0.5 and 96% / 92% at 0.3, left/right box edges within ~1.4 px of the reviewed boxes; the earlier v2 (auto + cylinder labels): mAP50-95 0.120, robots found 49%. **Adopted** over vA0 (YOLO11s, 0.663) on box fit and precision; recall at 0.5 is 0.6 points lower, inside the noise of 103 frames |
-| Calibration | leave-one-out field-position error median 6.4 cm, p90 41 cm (108 tag/landmark groups, 15 events) |
+| Calibration | leave-one-out field-position error median 3.4 cm, p90 14 cm (549 tag/landmark groups, 51 events; 39 of 56 calibrated events refitted to searched tags, the rest show too few). Before the refit, on the 108 groups there then were: 6.4 cm, 41 cm. Several fits had been 25-65 px off at the end walls |
 | Auto calibration (keypoints v2) | 7/7 held-out events calibrated; field positions vs hand calibration median 0.19 m, p90 0.52 m (worst event median 0.50 m) |
 | Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
 | Bumper reader v5 (text transformer) | val top-1 0.935 (the earlier v3: 0.877); at quality ≥ 0.2 all reads right, 34% of them (v3: 27%) |
 | In-video detection (104 random in-play frames of the 7 held-out matches, reviewer-boxed; 423 robots in the main field view) | pipeline output finds 90.3% (raw fused detector 89.1%) with tracker thresholds conf_high 0.1 / init_conf 0.2 / detector floor 0.05; the earlier settings (0.3 / 0.6 / 0.1) found 87.2%. Coverage 65.2% of 6 robot slots per in-play frame (61.3% before), team identity 93.1% (92.2%). Detection on still test frames (96%) overstates this: it counts inset robots and clearer frames. Target 97%; the remaining misses are small robots (<60 px: 84% found) and robots the detector scores below 0.1 or does not see |
-| Identity (labelled boxes) | 390 hand-labelled robot boxes (10 matches, none trained on), full runs: 96.4% shown with the correct team, 0.3% with a wrong one, 1.3% unnamed, 2.1% not found (reader v3 without appearance: 91.3% right, 4.1% wrong); synthetic suite 0 swaps / 200 scenarios |
-| Identity (full matches) | 4 matches with every robot hand-tracked, scored every 0.25 s within 1 m, mean of matches: position on the robot 88.9% of the time it is visible, right team 81.3%, wrong team 1.05%; main field view only: 92.0% / 84.3% / 1.10%. The identity settings were chosen while looking at these four, so they are optimistic. Reading every frame instead of every 3rd: 80.9% right, 0.82% wrong |
+| Identity (labelled boxes) | 390 hand-labelled robot boxes (10 matches, none trained on), full runs: 96.9% shown with the correct team, 0.3% with a wrong one, 0.8% unnamed, 2.1% not found (reader v3 without appearance: 91.3% right, 4.1% wrong); synthetic suite 0 swaps / 200 scenarios |
+| Identity (full matches) | 4 matches with every robot hand-tracked, scored every 0.25 s within 1 m, mean of matches: position on the robot 90.2% of the time it is visible, right team 82.5%, wrong team 0.96%; main field view only: 93.3% / 85.5% / 0.97%, position error median 0.31 m, p90 0.58 m (before the camera refit: 88.9% / 81.3% / 1.05%, median 0.35 m). The identity settings were chosen while looking at these four, so they are optimistic |
 | Appearance model v1 | ResNet34, 22,822 pictures of 92 robots; no match scored above, and no team in one, is in it (three teams of held-out matches that are not scored are: `train-appearance` now leaves those out too) |
 | Roles | 251 labelled windows / 17 matches, grouped CV macro-F1: v1 0.486, v2 0.646, v2 + IRL 0.691 (IRL kept) |
 | Live score | overlay read at 2 Hz; 2026ksla final 143–95 read vs TBA 145–96 (TBA adds post-match adjustments) |

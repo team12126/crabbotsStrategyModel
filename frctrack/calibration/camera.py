@@ -124,14 +124,14 @@ def _quat_to_R(w, x, y, z) -> np.ndarray:
 
 def fit_camera_robust(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
                       lines: dict[str, list[list[float]]], center: tuple[float, float], width_px: float = 1280,
-                      max_iter: int = 4, min_groups: int = 3) -> tuple[Camera, float, list[str]]:
+                      max_iter: int = 4, min_groups: int = 3, fit_centre: bool = False) -> tuple[Camera, float, list[str]]:
     """fit_camera, then repeatedly drop the worst observation group (a tag's centre/corners, or a
     named landmark) while it is an outlier (> max(3 px, 3x median group residual)). Returns the
     camera, rms, and the names of dropped groups."""
     obs = dict(points)
     dropped: list[str] = []
     for _ in range(max_iter):
-        cam, rms = fit_camera(obs, known3d, lines, center, width_px=width_px)
+        cam, rms = fit_camera(obs, known3d, lines, center, width_px=width_px, fit_centre=fit_centre)
         groups: dict[str, list[float]] = {}
         for k, v in obs.items():
             if k in known3d:
@@ -145,21 +145,28 @@ def fit_camera_robust(points: dict[str, list[float]], known3d: dict[str, np.ndar
             return cam, rms, dropped
         dropped.append(worst)
         obs = {k: v for k, v in obs.items() if k.split("_")[0] != worst}
-    cam, rms = fit_camera(obs, known3d, lines, center, width_px=width_px)
+    cam, rms = fit_camera(obs, known3d, lines, center, width_px=width_px, fit_centre=fit_centre)
     return cam, rms, dropped
 
 
 def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
                lines: dict[str, list[list[float]]], center: tuple[float, float],
                f_guesses=(0.6, 0.9, 1.3, 1.9, 2.8, 4.0, 6.0), width_px: float = 1280,
-               fit_k1: bool | None = None) -> tuple[Camera, float]:
+               fit_k1: bool | None = None, fit_centre: bool = False) -> tuple[Camera, float]:
     """Least-squares camera fit; returns (camera, rms pixel residual). Initialisation tries a range
     of focal lengths with PnP on the point observations (line intersections included). k1 is fitted
-    (lightly regularised towards 0) when there are >= 6 point observations, unless `fit_k1` says."""
+    (lightly regularised towards 0) when there are >= 6 point observations, unless `fit_k1` says.
+
+    `center` is the expected principal point. A broadcast view is often cut out of a larger camera
+    picture, and assuming the principal point in its middle then bends the model the wrong way at the
+    ends of the field: `fit_centre` solves for it too (weakly held to `center`). It needs accurate
+    observations spread over the view, so only the tag refit asks for it."""
     obs = {k: np.asarray(v, float) for k, v in points.items() if k in known3d}
     lns = {k: (parse_line(k), np.asarray(v, float)) for k, v in lines.items() if len(v) >= 2}
     cx, cy = center
     fit_k1 = len(obs) >= 6 if fit_k1 is None else fit_k1
+    fit_centre = fit_centre and fit_k1
+    n_prior = int(fit_k1) + 2 * int(fit_centre)
 
     # Line-line intersections (x=a with y=b) give floor points for the PnP initialisation.
     init_X, init_x = [known3d[k] for k in obs], [obs[k] for k in obs]
@@ -178,7 +185,8 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
     x_obs = np.array(list(obs.values())) if obs else np.zeros((0, 2))
 
     def unpack(p):
-        return Camera(float(np.exp(p[0])), cx, cy, p[1:4].copy(), p[4:7].copy(), float(p[7]) if fit_k1 else 0.0)
+        px, py = (float(p[-2]), float(p[-1])) if fit_centre else (cx, cy)
+        return Camera(float(np.exp(p[0])), px, py, p[1:4].copy(), p[4:7].copy(), float(p[7]) if fit_k1 else 0.0)
 
     def residuals(p):
         cam = unpack(p)
@@ -196,6 +204,8 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
                 r.append(np.hstack([und, np.ones((len(und), 1))]) @ ln)
         if fit_k1:
             r.append(np.array([p[7] * 20.0]))       # weak prior: k1 ~ 0 (k1 = 0.1 costs 2 px)
+        if fit_centre:                              # ... and the principal point ~ center (200 px costs 2 px)
+            r.append((p[-2:] - [cx, cy]) * 0.01)
         return np.concatenate(r)
 
     best = None
@@ -210,13 +220,16 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
         if not ok:
             continue
         p0 = np.concatenate([[np.log(f)], rvec.ravel(), tvec.ravel(), [0.0] if fit_k1 else []])
-        sol = least_squares(residuals, p0, loss="soft_l1", f_scale=3.0)
-        res = residuals(sol.x)[:-1] if fit_k1 else residuals(sol.x)
-        rms = float(np.sqrt(np.mean(res ** 2)))
-        cam = unpack(sol.x)
-        in_front = (cv2.Rodrigues(cam.rvec)[0] @ init_X.T + cam.tvec.reshape(3, 1))[2].min() > 0
-        if in_front and plausible(cam) and abs(cam.k1) < 0.5 and (best is None or rms < best[1]):
-            best = (cam, rms)
+        # A view cut from the top or bottom of the picture puts the principal point far from its middle.
+        for dy in ((0.0, 0.2, -0.2) if fit_centre else (None,)):
+            start = p0 if dy is None else np.concatenate([p0, [cx, cy + dy * width_px * 0.5]])
+            sol = least_squares(residuals, start, loss="soft_l1", f_scale=3.0)
+            res = residuals(sol.x)[:-n_prior] if n_prior else residuals(sol.x)
+            rms = float(np.sqrt(np.mean(res ** 2)))
+            cam = unpack(sol.x)
+            in_front = (cv2.Rodrigues(cam.rvec)[0] @ init_X.T + cam.tvec.reshape(3, 1))[2].min() > 0
+            if in_front and plausible(cam) and abs(cam.k1) < 0.5 and (best is None or rms < best[1]):
+                best = (cam, rms)
     if best is None:
         raise ValueError("camera fit failed (no plausible solution; add non-collinear observations)")
     return best
