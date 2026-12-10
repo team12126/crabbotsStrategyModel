@@ -534,6 +534,28 @@ def cmd_train_ocr(args) -> None:
                 workers=args.workers))
 
 
+def cmd_train_reader(args) -> None:
+    from frctrack.detection.dataset import heldout_matches
+    from frctrack.identity.train_trocr import train
+
+    cfg = _setup(args)
+    init = cfg.data / "models" / "ocr" / args.init if args.init else None
+    out = train(cfg.data / "models" / "ocr" / args.name, cfg.data, heldout_matches(cfg.data), epochs=args.epochs,
+                batch=args.batch, lr=args.lr, n_synth=args.synth, workers=args.workers, init=init)
+    print(out["epochs"][-1])
+
+
+def cmd_renumber(args) -> None:
+    from frctrack.detection.dataset import heldout_matches
+    from frctrack.identity.renumber import make
+    from frctrack.identity.train_trocr import VAL_MATCHES
+
+    cfg = _setup(args)
+    skip = set(heldout_matches(cfg.data)) | set(VAL_MATCHES)
+    print(make(cfg.data, cfg.data / "models" / "ocr" / args.checker / "best.pt", skip, workers=args.workers),
+          "repainted crops")
+
+
 def cmd_inherit(args) -> None:
     from frctrack.identity.inherit_labels import bootstrap_labels, inherit, load_labels, write_match_labels
 
@@ -1202,6 +1224,21 @@ def main(argv: list[str] | None = None) -> None:
     o.add_argument("--labels", default="manual", choices=["manual", "matches"], help="label set under labels/ocr/")
     o.add_argument("--epochs", type=int, default=40)
     o.set_defaults(func=cmd_train_ocr)
+
+    tr = sub.add_parser("train-reader", help="fine-tune the pretrained text reader on bumper crops")
+    tr.add_argument("--name", default="v4")
+    tr.add_argument("--init", help="continue from data/models/ocr/<init> instead of the pretrained reader")
+    tr.add_argument("--epochs", type=int, default=5)
+    tr.add_argument("--batch", type=int, default=24, help="24 fits a 16 GB GPU")
+    tr.add_argument("--lr", type=float, default=4e-5)
+    tr.add_argument("--synth", type=int, default=25_000, help="synthetic bumpers per epoch")
+    tr.add_argument("--workers", type=int, default=6)
+    tr.set_defaults(func=cmd_train_reader)
+
+    rn = sub.add_parser("renumber-crops", help="paint new team numbers onto verified bumper crops (reader training)")
+    rn.add_argument("--checker", default="v3", help="CRNN reader that must agree with each repainted crop")
+    rn.add_argument("--workers", type=int, default=8)
+    rn.set_defaults(func=cmd_renumber)
 
     ih = sub.add_parser("inherit-ocr-labels", help="label a run's bumper crops from its decided identities")
     ih.add_argument("--run", required=True)

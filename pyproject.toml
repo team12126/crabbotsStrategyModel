@@ -23,6 +23,7 @@ dependencies = [
     "tqdm",
     "matplotlib",
     "motmetrics",
+    "transformers",
 ]
 
 [tool.setuptools.packages.find]

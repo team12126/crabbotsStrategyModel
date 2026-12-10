@@ -143,3 +143,16 @@ class OcrModel:
 
     def score(self, crop: np.ndarray, candidates: Sequence[int], alliance: str | None = None) -> tuple[np.ndarray, float]:
         return self.score_batch([crop], [candidates], [alliance])[0]
+
+
+def load_reader(model_dir: Path, device: str = "cuda"):
+    """The reader stored in `model_dir`: a fine-tuned text transformer (config.json, see trocr.py) or this
+    CRNN (best.pt). None when the folder holds neither."""
+    if (model_dir / "config.json").exists():
+        from frctrack.identity.trocr import TrOcrReader
+
+        return TrOcrReader(model_dir, device)
+    if (model_dir / "best.pt").exists():
+        return OcrModel(model_dir / "best.pt", device)
+    return None
+

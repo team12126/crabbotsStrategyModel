@@ -93,10 +93,10 @@ tracking:
   max_hold_s: 1.0                    # output: report a lost robot at its last detection this long, then no position
 
 identity:
-  ocr_model: v3                      # data/models/ocr/<name>/best.pt (trained on hand-verified crops)
+  ocr_model: v5                      # data/models/ocr/<name>: v5 = fine-tuned text transformer (v3 = the earlier CRNN)
   bumper_min_px: 8                   # bumper boxes shorter than this are not read
   crop_every_n: 3                    # save every n-th bumper crop (OCR training data)
-  ocr_min_quality: 0.2               # reads below this OCR quality are ignored (v3: 100% correct above on val; best held-out identity)
+  ocr_min_quality: 0.2               # reads below this quality are ignored (v5: 61% of unseen-team crops pass, all read right)
   log_p_floor: -4.0                  # one bad read can cost at most this much evidence
   lock_p: 0.95                       # posterior needed to lock
   lock_margin_logodds: 3.0           # evidence margin over the runner-up

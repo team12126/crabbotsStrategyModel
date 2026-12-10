@@ -33,7 +33,7 @@ frctrack/
   calibration/ field.py camera.py tags.py register.py reference.py manual.py homography.py
   detection/   dataset.py autolabel.py train_detector.py infer.py
   tracking/    kalman.py tracker.py reid.py smoother.py
-  identity/    schedule.py ocr.py train_ocr.py locker.py tracklets.py inherit_labels.py
+  identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py locker.py tracklets.py inherit_labels.py
   output/      writer.py render.py
   analytics/   interactions.py field_map.py roles.py label_roles.py irl.py report.py
   eval/        mot.py position.py sanity.py
@@ -55,7 +55,8 @@ survey/<year>/contact_sheet.jpg  season survey
 clocks/<match>.json              cached match clocks
 calib/<event>/<name>.json|.jpg   calibration references (camera, region, observations)
 labels/detect/<round>/<match>/<idx>.txt   YOLO labels per round (+ uncertainty.csv)
-labels/ocr/matches/<match>.parquet  crop_path, team, match_key, alliance_teams, source
+labels/ocr/<set>/<match>.parquet    crop_path, team, match_key, alliance_teams, source (sets: manual, extra,
+                                    renumbered, unreadable (team 0), matches (automatic bootstrap))
 labels/gt_tracks/<match>.csv     frame, team, x1, y1, x2, y2 (sparse identity ground truth)
 labels/ref_points/<match>.csv    frame, team, x_m, y_m
 labels/roles.csv                 match_key, team, t0, t1, role
@@ -147,6 +148,16 @@ max_hold_s, after which the robot has no position (the video stops drawing it; r
 lost, state 3, where it was last seen).
 
 **Identity.**
+* Reader: `identity.ocr_model` names a model under `data/models/ocr`, of either kind below. Both only score the
+  alliance's three teams, and a read counts only when its quality (the best candidate's likelihood per character)
+  reaches `ocr_min_quality`.
+* Transformer reader (`trocr.py`, `train_trocr.py`): a pretrained scene-text transformer (TrOCR base) fine-tuned on
+  bumper crops with one token per digit (the pretrained tokenizer groups digits, which cannot read unseen numbers),
+  and taught to answer "unreadable" on crops that show no number.
+* Reader training data: the hand-verified crops cover only a few dozen robots, and a large model memorises their
+  numbers (99.8% on training crops, 26% on unseen teams). So at most 150 crops per robot are used, together with
+  repainted copies (`renumber.py`): the number on a real bumper is replaced by a random one, and the copy is kept
+  only when a trusted reader reads the new number.
 * OCR: CRNN (conv + BiGRU, CTC). Crops are tightened to the alliance-coloured bumper band (longest
   run of colour-covered rows). Pretrained on synthetic bumper numbers, then fine-tuned on
   hand-verified real crops: per tracklet, three band crops are shown and the tracklet's team is
@@ -250,6 +261,8 @@ python -m frctrack keypoint-dataset | train-keypoints | eval-keypoint-calibratio
 python -m frctrack event --event E [--quals-only]                  # download, auto-calibrate, track, profile
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]
 python -m frctrack inherit-ocr-labels --run runs/K [--easyocr] [--tag TRACK=TEAM...]
+python -m frctrack renumber-crops [--checker v3 --workers]          # repainted reader training crops
+python -m frctrack train-reader [--name --init --epochs --batch --lr --synth --workers]
 python -m frctrack run --match K [--video PATH] [--match-start-s S] [--detector NAME] [--save-crops] [--no-render] [--out DIR]
 python -m frctrack eval --run runs/K
 python -m frctrack reassign --run runs/K                            # re-solve identities from tracklog.npz
