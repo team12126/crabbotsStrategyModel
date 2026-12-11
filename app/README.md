@@ -18,6 +18,7 @@ It opens in a Chrome or Edge window without tabs or an address bar. If `pywebvie
 | Matches | Pick a season and event, tick matches, process them |
 | Queue | Progress, time left, cancel, log |
 | Results | Per match: annotated video, 3D replay, heatmap and paths, a table per robot, the output folder |
+| Autonomous | The paths driven in autonomous: one team over its processed matches, with repeated routines picked out, or all six robots of one match |
 | Teams | One team over all its processed matches: where it spends time, repeated drives, autonomous routines, favourite spots |
 | Guide | How to read it, and what it cannot do |
 

@@ -105,6 +105,10 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
         if path == "/api/team":
             match = q.get("match") or None
             return lib.movement(int(q["team"]), int(q["season"]), match)
+        if path == "/api/auto":
+            return lib.autonomous(int(q["team"]), int(q["season"]))
+        if path == "/api/auto_match":
+            return lib.match_autonomous(q["key"])
         if path == "/api/jobs":
             return jobs.snapshot()
         if path == "/api/log":

@@ -96,7 +96,8 @@ def cycles(tl: Timeline, k: int, field: Field, min_s: float = 1.0, defend_m: flo
 
 def auto_routines(paths: list[list[list[float]]], radius_m: float = 1.0, n: int = 12) -> list[dict]:
     """Group autonomous paths into routines: paths resampled to `n` points along their length; a path joins
-    the first routine whose representative is within `radius_m` (mean point distance). Largest first."""
+    the first routine whose representative is within `radius_m` (mean point distance). Largest first.
+    `members` are the indices of the paths in each routine."""
     def resample(xy):
         xy = np.asarray(xy, float)
         d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
@@ -105,16 +106,19 @@ def auto_routines(paths: list[list[list[float]]], radius_m: float = 1.0, n: int 
         s = np.linspace(0, d[-1], n)
         return np.stack([np.interp(s, d, xy[:, 0]), np.interp(s, d, xy[:, 1])], axis=1)
     groups: list[list[np.ndarray]] = []
-    for xy in map(resample, paths):
-        for g in groups:
+    members: list[list[int]] = []
+    for i, xy in enumerate(map(resample, paths)):
+        for g, who in zip(groups, members):
             if np.linalg.norm(g[0] - xy, axis=1).mean() <= radius_m:
                 g.append(xy)
+                who.append(i)
                 break
         else:
             groups.append([xy])
-    groups.sort(key=len, reverse=True)
-    return [{"count": len(g), "share": round(len(g) / len(paths), 2), "path": np.round(np.mean(g, axis=0), 2).tolist()}
-            for g in groups]
+            members.append([i])
+    order = sorted(range(len(groups)), key=lambda k: -len(groups[k]))
+    return [{"count": len(groups[k]), "share": round(len(groups[k]) / len(paths), 2),
+             "path": np.round(np.mean(groups[k], axis=0), 2).tolist(), "members": members[k]} for k in order]
 
 
 def build_profiles(runs: list[Path], fields: dict[int, Field], hz: float = 10.0) -> dict:

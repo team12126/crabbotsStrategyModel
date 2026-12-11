@@ -110,7 +110,12 @@ td.mono, .mono { font-family: var(--mono); font-size: 12px; }
 pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; }
 
 /* Results and Teams */
-#results, #teams { grid-template-columns: 270px 1fr; }
+#results, #teams, #auto { grid-template-columns: 270px 1fr; }
+.maplists .pick { display: block; width: 100%; padding: 5px 12px; cursor: pointer; border-left: 2px solid transparent; font: 12px var(--mono); }
+.maplists .pick:hover { background: var(--raise); }
+.maplists .pick.on { background: var(--raise); border-left-color: var(--ink); }
+.maplists .pick span.line { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.maplists .pick small { display: block; color: var(--dim); font-size: 10px; }
 .detail { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 0; min-width: 0; }
 [hidden] { display: none !important; }
 .headline { display: flex; flex-direction: row; align-items: center; gap: 22px; padding: 10px 14px; flex-wrap: wrap; }
@@ -146,6 +151,7 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
     <a href="#matches" data-tab="matches">MATCHES</a>
     <a href="#queue" data-tab="queue">QUEUE<b id="qcount" hidden></b></a>
     <a href="#results" data-tab="results">RESULTS</a>
+    <a href="#auto" data-tab="auto">AUTONOMOUS</a>
     <a href="#teams" data-tab="teams">TEAMS</a>
     <a href="#guide" data-tab="guide">GUIDE</a>
   </nav>
@@ -219,6 +225,18 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
     </div>
   </section>
 
+  <section class="page" id="auto">
+    <div class="box"><h2>Autonomous <span class="n" id="a-n"></span></h2>
+      <div class="pad"><span class="seg" id="a-mode"><button data-go="auto/team">By team</button><button data-go="auto/match">By match</button></span></div>
+      <div class="pad" id="a-season-pad"><span class="seg" id="season-a"></span></div>
+      <div class="pad"><input type="text" id="a-q" placeholder="Search team number"></div>
+      <div class="scroll" id="alist"></div></div>
+    <div class="detail" style="grid-template-rows:auto 1fr">
+      <div class="box headline" id="a-head"><span class="dim">Choose a team on the left.</span></div>
+      <div class="box view" id="a-view"></div>
+    </div>
+  </section>
+
   <section class="page" id="teams">
     <div class="box"><h2>Teams <span class="n" id="t-n"></span></h2>
       <div class="pad"><span class="seg" id="season-t"></span></div>
@@ -235,6 +253,7 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
       <p><b>Matches.</b> Pick a season, then an event. Tick matches and press Process. A match needs a video: it is downloaded if it is not on this computer.</p>
       <p><b>Queue.</b> One match runs at a time. Count on 10 to 20 minutes per match with the thorough pass, about half that without.</p>
       <p><b>Results.</b> Three views of a match: the annotated video, a 3D replay of the field, and a map of where each robot went.</p>
+      <p><b>Autonomous.</b> The paths driven in autonomous: one team over its processed matches, or all six robots of one match. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> Everything processed for one team, drawn as if it always played from the left side, so matches can be compared.</p>
     </div></div>
     <div class="box"><h2>Reading the map</h2><div class="body">
@@ -271,9 +290,10 @@ const empty = text => `<div class="empty">${esc(text)}</div>`;
 
 /* ---------------------------------------------------------------- navigation: #tab/thing/view */
 const state = { seasons: [], season: null, teamSeason: null, events: [], event: null, matches: [], picked: new Set(),
-  results: [], match: null, view: "video", teams: [], team: null, jobs: [], logJob: null };
+  results: [], match: null, view: "video", teams: [], team: null, jobs: [], logJob: null,
+  autoMode: "team", autoSeason: null, autoTeams: [], autoTeam: null, autoMatch: null, autoPick: null, autoAsk: 0 };
 function route() {
-  const [tab, a, b] = (location.hash.slice(1) || "home").split("/");
+  const [tab, a, b, c] = (location.hash.slice(1) || "home").split("/");
   const page = $(tab) && $(tab).classList.contains("page") ? tab : "home";
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === page));
   document.querySelectorAll("nav a").forEach(n => n.classList.toggle("on", n.dataset.tab === page));
@@ -282,6 +302,7 @@ function route() {
   if (page === "queue") renderQueue();
   if (page === "results") showResults(a, b);
   if (page === "teams") showTeams(a, b);
+  if (page === "auto") showAuto(a, b, c);
 }
 const go = hash => { if (location.hash === "#" + hash) route(); else location.hash = hash; };
 document.addEventListener("click", e => {
@@ -515,8 +536,8 @@ async function fieldMap(host, o) {
   host.querySelectorAll("[data-layer]").forEach(c => c.onchange = () => { layers[c.dataset.layer] = c.checked; redraw(); });
   redraw();
 }
-function drawField(canvas, box, d) {
-  const f = d.field, pad = 22, W = box.clientWidth - 20, H = box.clientHeight - 20;
+function fieldBase(canvas, box, f) {
+  const pad = 22, W = box.clientWidth - 20, H = box.clientHeight - 20;
   const s = Math.max(10, Math.min((W - 2 * pad) / f.length, (H - 2 * pad) / f.width)), ratio = window.devicePixelRatio || 1;
   const w = f.length * s + 2 * pad, h = f.width * s + 2 * pad;
   canvas.width = w * ratio; canvas.height = h * ratio; canvas.style.width = w + "px"; canvas.style.height = h + "px";
@@ -524,6 +545,39 @@ function drawField(canvas, box, d) {
   const X = x => pad + x * s, Y = y => pad + (f.width - y) * s;
   const poly = pts => { c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.closePath(); };
 
+  const outline = walls => {
+    c.lineWidth = 1; c.strokeStyle = "#333"; for (const side of Object.values(f.zones)) for (const z of side) { poly(z); c.stroke(); }
+    c.fillStyle = "#101010"; c.strokeStyle = "#8a8a8a"; for (const o of f.obstacles) { poly(o); c.fill(); c.stroke(); }
+    c.strokeStyle = "#cfcfcf"; c.strokeRect(X(0), Y(f.width), f.length * s, f.width * s);
+    c.save(); c.fillStyle = "#8a8a8a"; c.font = "10px Consolas, monospace"; c.textAlign = "center";
+    for (const [x, text] of [[X(0) - 9, walls[0]], [X(f.length) + 9, walls[1]]]) {
+      c.save(); c.translate(x, Y(f.width / 2)); c.rotate(-Math.PI / 2); c.fillText(text, 0, 3); c.restore(); }
+    c.restore();
+  };
+  const line = (pts, width, style, dash) => {
+    c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])));
+    c.setLineDash(dash || []); c.lineJoin = c.lineCap = "round";
+    c.strokeStyle = "#000"; c.lineWidth = width + 3; c.stroke(); c.strokeStyle = style; c.lineWidth = width; c.stroke(); c.setLineDash([]);
+  };
+  const head = (pts, fill) => {
+    const b = pts[pts.length - 1]; let a = pts[pts.length - 2];
+    for (let i = pts.length - 2; i >= 0; i--) { a = pts[i]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.3) break; }
+    const t = Math.atan2(Y(b[1]) - Y(a[1]), X(b[0]) - X(a[0])), x = X(b[0]), y = Y(b[1]);
+    c.beginPath(); c.moveTo(x + 6 * Math.cos(t), y + 6 * Math.sin(t));
+    c.lineTo(x - 7 * Math.cos(t - 0.55), y - 7 * Math.sin(t - 0.55)); c.lineTo(x - 7 * Math.cos(t + 0.55), y - 7 * Math.sin(t + 0.55)); c.closePath();
+    c.fillStyle = fill || "#fff"; c.strokeStyle = "#000"; c.lineWidth = 2; c.stroke(); c.fill();
+  };
+  const tag = (x, y, text, solid) => {
+    c.font = "600 11px Consolas, monospace"; c.textAlign = "center"; c.textBaseline = "middle";
+    const wide = Math.max(20, c.measureText(text).width + 8);
+    c.fillStyle = solid ? "#fff" : "#000"; c.fillRect(x - wide / 2, y - 7, wide, 14); c.strokeStyle = "#fff"; c.lineWidth = 1; c.strokeRect(x - wide / 2, y - 7, wide, 14);
+    c.fillStyle = solid ? "#000" : "#fff"; c.fillText(text, x, y + 0.5); c.textBaseline = "alphabetic";
+  };
+  const arrow = (pts, name) => { head(pts); const m = pts[Math.floor(pts.length / 2)]; tag(X(m[0]), Y(m[1]), name); };
+  return { c, s, X, Y, outline, line, head, tag, arrow };
+}
+function drawField(canvas, box, d) {
+  const F = fieldBase(canvas, box, d.field), { c, s, X, Y, line, arrow } = F;
   if (layers.heat && d.matches.length) {
     const g = d.heat, nx = g.length, ny = g[0].length, off = document.createElement("canvas");
     off.width = nx; off.height = ny;
@@ -536,31 +590,7 @@ function drawField(canvas, box, d) {
     c.save(); c.imageSmoothingEnabled = true; c.filter = `blur(${Math.max(2, s * 0.12)}px)`;
     c.drawImage(off, X(0), Y(ny * d.cell_m), nx * d.cell_m * s, ny * d.cell_m * s); c.restore();
   }
-  c.lineWidth = 1; c.strokeStyle = "#333"; for (const side of Object.values(f.zones)) for (const z of side) { poly(z); c.stroke(); }
-  c.fillStyle = "#101010"; c.strokeStyle = "#8a8a8a"; for (const o of f.obstacles) { poly(o); c.fill(); c.stroke(); }
-  c.strokeStyle = "#cfcfcf"; c.strokeRect(X(0), Y(f.width), f.length * s, f.width * s);
-  c.save(); c.fillStyle = "#8a8a8a"; c.font = "10px Consolas, monospace"; c.textAlign = "center";
-  for (const [x, text] of [[X(0) - 9, d.match ? "BLUE WALL" : "OWN WALL"], [X(f.length) + 9, d.match ? "RED WALL" : "OPPONENT WALL"]]) {
-    c.save(); c.translate(x, Y(f.width / 2)); c.rotate(-Math.PI / 2); c.fillText(text, 0, 3); c.restore(); }
-  c.restore();
-
-  const line = (pts, width, style, dash) => {
-    c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1])));
-    c.setLineDash(dash || []); c.lineJoin = c.lineCap = "round";
-    c.strokeStyle = "#000"; c.lineWidth = width + 3; c.stroke(); c.strokeStyle = style; c.lineWidth = width; c.stroke(); c.setLineDash([]);
-  };
-  const arrow = (pts, name) => {
-    const b = pts[pts.length - 1]; let a = pts[pts.length - 2];
-    for (let i = pts.length - 2; i >= 0; i--) { a = pts[i]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 0.3) break; }
-    const t = Math.atan2(Y(b[1]) - Y(a[1]), X(b[0]) - X(a[0])), x = X(b[0]), y = Y(b[1]);
-    c.beginPath(); c.moveTo(x + 6 * Math.cos(t), y + 6 * Math.sin(t));
-    c.lineTo(x - 7 * Math.cos(t - 0.55), y - 7 * Math.sin(t - 0.55)); c.lineTo(x - 7 * Math.cos(t + 0.55), y - 7 * Math.sin(t + 0.55)); c.closePath();
-    c.fillStyle = "#fff"; c.strokeStyle = "#000"; c.lineWidth = 2; c.stroke(); c.fill();
-    const m = pts[Math.floor(pts.length / 2)];
-    c.font = "600 11px Consolas, monospace"; c.textAlign = "center"; c.textBaseline = "middle";
-    c.fillStyle = "#000"; c.fillRect(X(m[0]) - 10, Y(m[1]) - 7, 20, 14); c.strokeStyle = "#fff"; c.lineWidth = 1; c.strokeRect(X(m[0]) - 10, Y(m[1]) - 7, 20, 14);
-    c.fillStyle = "#fff"; c.fillText(name, X(m[0]), Y(m[1]) + 0.5); c.textBaseline = "alphabetic";
-  };
+  F.outline(d.match ? ["BLUE WALL", "RED WALL"] : ["OWN WALL", "OPPONENT WALL"]);
   if (layers.trail) for (const seg of d.trail) line(seg, 1, "#9a9a9a");
   if (layers.drives) d.routes.forEach((r, i) => { line(r.path, Math.min(5, 1 + r.count * 0.6), "#fff"); arrow(r.path, "D" + (i + 1)); });
   if (layers.auto) d.autos.forEach((r, i) => { line(r.path, 2, "#fff", [6, 5]); arrow(r.path, "A" + (i + 1)); });
@@ -571,6 +601,123 @@ function drawField(canvas, box, d) {
     c.fillStyle = "#fff"; c.fillRect(x - 8, y - 8, 16, 16); c.fillStyle = "#000"; c.font = "700 11px Consolas, monospace";
     c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(i + 1), x, y + 0.5); c.textBaseline = "alphabetic";
   });
+}
+
+/* ---------------------------------------------------------------- autonomous: #auto/team/<team>/<season> or #auto/match/<key> */
+const autoShow = { routines: true, marks: false };
+async function showAuto(mode, a, b) {
+  const before = state.autoMode + "/" + state.autoTeam + "/" + state.autoMatch;
+  if (mode) state.autoMode = mode === "match" ? "match" : "team";
+  const byTeam = state.autoMode === "team";
+  $("a-mode").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.go === "auto/" + state.autoMode));
+  $("a-season-pad").hidden = !byTeam;
+  $("a-q").placeholder = byTeam ? "Search team number" : "Search match, event or team";
+  if (byTeam) {
+    const year = +b || state.autoSeason || (state.results[0] && state.results[0].season) || state.seasons[0];
+    if (year !== state.autoSeason || !state.autoTeams.length) {
+      state.autoSeason = year; $("alist").innerHTML = empty("Loading…"); state.autoTeams = await api("/api/teams?season=" + year);
+    }
+    seasonButtons($("season-a"), year, y => { state.autoTeam = null; go(`auto/team//${y}`); });
+    if (a) state.autoTeam = +a;
+    else if (!state.autoTeams.some(t => t.team === state.autoTeam)) state.autoTeam = null;
+  } else {
+    state.results = await api("/api/results");
+    if (a) state.autoMatch = a;
+    else if (!state.autoMatch && state.results[0]) state.autoMatch = state.results[0].key;
+  }
+  if (before !== state.autoMode + "/" + state.autoTeam + "/" + state.autoMatch) state.autoPick = null;
+  renderAutoList();
+  await openAuto();
+}
+function renderAutoList() {
+  const q = $("a-q").value.trim().toLowerCase(), byTeam = state.autoMode === "team";
+  const list = byTeam ? state.autoTeams.filter(t => !q || String(t.team).startsWith(q))
+    : state.results.filter(r => !q || r.key.includes(q) || r.label.toLowerCase().includes(q) || [...r.red, ...r.blue].some(t => String(t) === q));
+  $("a-n").textContent = list.length;
+  $("alist").innerHTML = list.map(x => byTeam
+    ? `<div class="row ${x.team === state.autoTeam ? "on" : ""}" tabindex="0" data-a="auto/team/${x.team}/${state.autoSeason}">
+        <div class="top"><b class="mono">${x.team}</b><span class="mono dim">${x.matches} ${x.matches === 1 ? "match" : "matches"}</span></div></div>`
+    : `<div class="row ${x.key === state.autoMatch ? "on" : ""}" tabindex="0" data-a="auto/match/${esc(x.key)}">
+        <div class="top"><b>${esc(x.label)}</b><span class="mono dim">${esc(x.event)}</span></div>
+        <div class="sub mono">${x.red.join(" ")}  /  ${x.blue.join(" ")}</div></div>`).join("")
+    || empty(byTeam ? "No processed matches for this season yet." : "No results match.");
+  $("alist").querySelectorAll("[data-a]").forEach(el => el.onclick = el.onkeydown = ev => {
+    if (ev.type === "click" || ev.key === "Enter") go(el.dataset.a); });
+}
+$("a-q").oninput = renderAutoList;
+async function openAuto() {
+  const byTeam = state.autoMode === "team", view = $("a-view"), head = $("a-head"), ask = ++state.autoAsk;
+  if (byTeam ? !state.autoTeam : !state.autoMatch) {
+    head.innerHTML = `<span class="dim">Choose a ${byTeam ? "team" : "match"} on the left.</span>`;
+    view.innerHTML = byTeam ? "" : empty("Nothing processed yet. Go to Matches.");
+    return;
+  }
+  let d;
+  try { d = await api(byTeam ? `/api/auto?team=${state.autoTeam}&season=${state.autoSeason}` : `/api/auto_match?key=${state.autoMatch}`); }
+  catch (e) { view.innerHTML = empty(e.message); return; }
+  if (ask !== state.autoAsk) return;                       // a newer choice has been made meanwhile
+  if (!byTeam && !d.on_field) { head.innerHTML = `<h1>${esc(d.label)}</h1>`; view.innerHTML = empty("No paths: this match was not placed on the field."); return; }
+  const items = byTeam ? d.runs : d.robots, secs = Math.round(d.auto_s);
+  head.innerHTML = byTeam
+    ? `<h1>Team ${d.team}</h1><span class="mono mid">${d.season} SEASON</span><span class="mono dim">AUTONOMOUS ${secs} S · ${items.length} ${items.length === 1 ? "MATCH" : "MATCHES"} · ${d.routines.length} ${d.routines.length === 1 ? "ROUTINE" : "ROUTINES"}</span>`
+    : `<h1>${esc(d.label)}</h1><span class="mono mid">${esc(d.event)}</span><span class="vs">RED ${chips(d.red, "red", d.season)}</span><span class="vs">BLUE ${chips(d.blue, "blue", d.season)}</span><span class="mono dim">AUTONOMOUS ${secs} S</span>`;
+  const boxes = (byTeam ? [["routines", "Repeated routines"]] : []).concat([["marks", "Time marks on every path"]]);
+  view.innerHTML = `<div class="mapwrap"><div class="mapcol"><div class="tools">
+    ${boxes.map(([k, n]) => `<label><input type="checkbox" data-auto="${k}" ${autoShow[k] ? "checked" : ""}> ${n}</label>`).join("")}
+    <span class="dim">${byTeam ? "Squares are starting spots." : "Solid: red alliance. Dashed: blue alliance."}</span></div>
+    <div class="canvasbox"><canvas></canvas></div></div><div class="maplists"></div></div>`;
+  const canvas = view.querySelector("canvas"), box = view.querySelector(".canvasbox"), lists = view.querySelector(".maplists");
+  const status = r => !r.parts.length ? "no path" : r.distance_m < 1 ? "stayed put"
+    : r.routine != null ? "A" + (r.routine + 1) : !r.start || r.seen_s < (d.min_seen_s || 0.8 * d.auto_s) ? "partly seen" : "";
+  const renderLists = () => {
+    const routines = !byTeam ? "" : `<h4>Routines</h4>${d.routines.map((r, i) =>
+      `<div class="item"><span>A${i + 1}</span><span class="dim">${r.count} of ${d.compared} compared</span></div>`).join("") || "<p>No autonomous followed well enough to compare.</p>"}`;
+    lists.innerHTML = routines + `<h4>${byTeam ? "Each match" : "Robots"}</h4>` + (items.map((r, i) =>
+      `<div class="pick ${state.autoPick === i ? "on" : ""}" tabindex="0" data-pick="${i}"><span class="line">
+        <span>${byTeam ? esc(r.label) : `<span class="team ${r.alliance}">${r.team}</span>`}</span><span class="dim">${status(r)}</span></span>
+        <small>${byTeam ? esc(r.event) + " · " : ""}${r.parts.length ? `${r.distance_m.toFixed(1)} m · seen ${Math.round(r.seen_s)}/${secs} s` : "not followed, or number not read"}</small></div>`).join("")
+      || "<p>No processed match.</p>") + `<p style="margin-top:8px">${byTeam ? "Turned so the team's own wall is on the left." : "Drawn as played."} A gap means the robot was not followed or not identified there. A straight stretch can be the tracker bridging a moment it was hidden.</p>`;
+    lists.querySelectorAll("[data-pick]").forEach(el => el.onclick = el.onkeydown = ev => {
+      if (ev.type !== "click" && ev.key !== "Enter") return;
+      state.autoPick = state.autoPick === +el.dataset.pick ? null : +el.dataset.pick; renderLists(); redraw(); });
+  };
+  redraw = () => { if (canvas.isConnected) drawAuto(canvas, box, d, items, byTeam); };
+  view.querySelectorAll("[data-auto]").forEach(c => c.onchange = () => { autoShow[c.dataset.auto] = c.checked; redraw(); });
+  renderLists();
+  redraw();
+}
+function drawAuto(canvas, box, d, items, byTeam) {
+  const F = fieldBase(canvas, box, d.field), { c, X, Y, line, head, tag } = F, pick = state.autoPick;
+  F.outline(byTeam ? ["OWN WALL", "OPPONENT WALL"] : ["BLUE WALL", "RED WALL"]);
+  const order = items.map((_, i) => i).sort((a, b) => (a === pick) - (b === pick));          // the picked one on top
+  for (const i of order) {
+    const r = items[i];
+    if (!r.parts.length) continue;
+    const ink = pick === i ? "#fff" : pick !== null ? "#4a4a4a" : byTeam ? "#a8a8a8" : "#fff";
+    const width = pick === i ? 3.5 : byTeam ? 1.5 : 2;
+    for (const part of r.parts) line(part, width, ink, !byTeam && r.alliance === "blue" ? [7, 5] : null);
+    const last = r.parts[r.parts.length - 1];
+    if (r.distance_m >= 1) head(last, ink);
+    if (r.start) { c.fillStyle = ink; c.strokeStyle = "#000"; c.lineWidth = 2; c.strokeRect(X(r.start[0]) - 4, Y(r.start[1]) - 4, 8, 8); c.fillRect(X(r.start[0]) - 4, Y(r.start[1]) - 4, 8, 8); }
+  }
+  if (byTeam && pick === null && autoShow.routines) d.routines.forEach((r, i) => {
+    if (r.count < 2) return;
+    line(r.path, 2 + Math.min(3, r.count * 0.5), "#fff"); F.arrow(r.path, "A" + (i + 1)); });
+  for (const i of order) {
+    const r = items[i];
+    if (!r.parts.length || !(pick === i || (pick === null && autoShow.marks))) continue;
+    for (const m of r.marks) {
+      const x = X(m.x), y = Y(m.y);
+      c.fillStyle = "#000"; c.strokeStyle = "#fff"; c.lineWidth = 1; c.beginPath(); c.arc(x, y, 8, 0, 7); c.fill(); c.stroke();
+      c.fillStyle = "#fff"; c.font = "10px Consolas, monospace"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(m.s), x, y + 0.5); c.textBaseline = "alphabetic";
+    }
+  }
+  if (!byTeam) for (const i of order) {                       // team numbers at the end of each path
+    const r = items[i];
+    if (!r.parts.length || (pick !== null && pick !== i)) continue;
+    const end = r.parts[r.parts.length - 1].slice(-1)[0];
+    tag(X(end[0]), Y(end[1]) - 15, String(r.team), r.alliance === "red");
+  }
 }
 window.addEventListener("resize", () => redraw && redraw());
 

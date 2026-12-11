@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from app.library import HZ, MATCH_KEY, hotspots, label_of, moving, segments, trips
+from app.library import HZ, MATCH_KEY, auto_path, hotspots, label_of, match_order, moving, segments, trips
 from app.server import byte_range, clean
 
 
@@ -43,3 +43,21 @@ def test_video_ranges():
 
 def test_numbers_browsers_refuse_become_null():
     assert clean({"a": float("nan"), "b": [1.5, float("inf")]}) == {"a": None, "b": [1.5, None]}
+
+
+def test_autonomous_path_and_its_time_marks():
+    t = np.arange(150) / HZ                                   # drives 6 m in 6 s, then stays
+    xy = np.c_[np.clip(2 + t, 2, 8), np.full(150, 3.0)]
+    a = auto_path(t, xy, 20.0)
+    assert a["start"] == [2.0, 3.0] and 5.0 < a["distance_m"] < 6.5 and a["seen_s"] == 20.0
+    assert [m["s"] for m in a["marks"]] == [5, 10, 15, 20] and a["marks"][0]["x"] == 7.0
+    assert len(a["parts"]) == 1
+    holed = auto_path(t[(t < 8) | (t > 12)], xy[(t < 8) | (t > 12)], 20.0)
+    assert len(holed["parts"]) == 2                           # a gap is not drawn across
+    assert auto_path(t[t > 6], xy[t > 6], 20.0)["start"] is None
+    assert auto_path(t[:5], xy[:5], 20.0)["parts"] == []
+
+
+def test_matches_sort_in_playing_order():
+    keys = ["2026cur_sf1m1", "2026cur_qm10", "2026cur_qm9", "2026arc_f1m2"]
+    assert sorted(keys, key=match_order) == ["2026arc_f1m2", "2026cur_qm9", "2026cur_qm10", "2026cur_sf1m1"]

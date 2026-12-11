@@ -24,6 +24,10 @@ LEVELS = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
 HZ = 5.0                      # positions are looked at this often
 HEAT_CELL_M = 0.25
 MOVING_MPS = 0.5              # slower than this (over a second) a robot counts as staying put
+START_BY_S = 3.0              # an autonomous first seen later than this has no known starting spot
+MARK_EVERY_S = 5              # time marks along an autonomous path
+STAYED_M = 1.0                # driving less than this in autonomous counts as staying put
+COMPLETE = 0.8                # share of autonomous a path must cover to be compared with others
 
 
 def label_of(match_key: str) -> str:
@@ -95,6 +99,34 @@ def hotspots(points: np.ndarray, length: float, width: float, n: int = 5, radius
                     "seconds": round(float(seconds), 1), "share": round(float(seconds / total), 3)})
         grid[(gx - i) ** 2 + (gy - j) ** 2 <= (1.5 * r) ** 2] = 0.0
     return out
+
+
+def auto_path(t: np.ndarray, xy: np.ndarray, auto_s: float) -> dict:
+    """One robot's autonomous from its samples (match seconds, metres): the unbroken parts of its path, where it
+    started, how far it drove and where it was every few seconds. Empty when it was hardly followed."""
+    early = t <= auto_s
+    t, xy = t[early], xy[early]
+    if len(t) < 3 * HZ:
+        return {"parts": [], "points": [], "start": None, "marks": [], "seen_s": 0.0, "distance_m": 0.0}
+    parts = segments(t, xy)
+    distance = 0.0
+    for seg in parts:
+        step = np.linalg.norm(np.diff(xy[seg], axis=0), axis=1)
+        distance += float(step[moving(t[seg], xy[seg])[1:]].sum())
+    marks = []
+    for second in range(MARK_EVERY_S, int(auto_s) + 1, MARK_EVERY_S):
+        i = int(np.abs(t - second).argmin())
+        if abs(t[i] - second) <= 0.5:
+            marks.append({"s": second, "x": round(float(xy[i, 0]), 2), "y": round(float(xy[i, 1]), 2)})
+    return {"parts": [np.round(xy[seg], 2).tolist() for seg in parts], "points": np.round(xy, 2).tolist(),
+            "start": np.round(xy[0], 2).tolist() if t[0] <= START_BY_S else None, "marks": marks,
+            "seen_s": round(min(auto_s, len(t) / HZ), 1), "distance_m": round(distance, 1)}
+
+
+def match_order(key: str) -> tuple:
+    """Sort key: event, then qualifications before playoffs, by number."""
+    m = re.match(r"(.*)_(qm|ef|qf|sf|f)(\d+)(?:m(\d+))?$", key)
+    return (m[1], LEVELS[m[2]], int(m[3]), int(m[4] or 0)) if m else (key, 9, 0, 0)
 
 
 class Library:
@@ -237,6 +269,47 @@ class Library:
                 for team in self.samples(r["key"])[0]["team"].unique():
                     count[int(team)] = count.get(int(team), 0) + 1
         return [{"team": t, "matches": n} for t, n in sorted(count.items())]
+
+    def autonomous(self, team: int, season: int) -> dict:
+        """Every processed autonomous of a team, turned so that its own wall is on the left, and the routines
+        among the ones followed well enough to compare."""
+        field = self.fields[season]
+        left, auto_s = own_left_alliance(field), self.auto_s[season]
+        runs = []
+        for r in sorted(self.results(), key=lambda r: match_order(r["key"])):
+            if r["season"] != season or not r["on_field"] or team not in [int(t) for t in (*r["red"], *r["blue"])]:
+                continue
+            alliance = "red" if team in [int(t) for t in r["red"]] else "blue"
+            s = self.samples(r["key"])[0]
+            mine = s[s["team"] == team]
+            path = auto_path(mine["t"].to_numpy(), mirror(mine[["x", "y"]].to_numpy(), alliance, field, left), auto_s)
+            runs.append({"match": r["key"], "label": r["label"], "event": r["event"], "alliance": alliance,
+                         "routine": None, **path})
+        full = [i for i, x in enumerate(runs)
+                if x["start"] and x["seen_s"] >= COMPLETE * auto_s and x["distance_m"] >= STAYED_M]
+        routines = auto_routines([runs[i]["points"] for i in full], radius_m=1.0) if full else []
+        for k, routine in enumerate(routines):
+            for m in routine.pop("members"):
+                runs[full[m]]["routine"] = k
+        for x in runs:
+            del x["points"]
+        return {"team": team, "season": season, "auto_s": auto_s, "field": self.geometry(season),
+                "runs": runs, "routines": routines, "compared": len(full), "min_seen_s": COMPLETE * auto_s}
+
+    def match_autonomous(self, key: str) -> dict:
+        """The six autonomous paths of one match, as it was played."""
+        info = self.info(key)
+        if not info["on_field"]:
+            return {"on_field": False, **info}
+        season, s = info["season"], self.samples(key)[0]
+        robots = []
+        for alliance in ("red", "blue"):
+            for team in info[alliance]:
+                mine = s[s["team"] == int(team)]
+                path = auto_path(mine["t"].to_numpy(), mine[["x", "y"]].to_numpy(), self.auto_s[season])
+                del path["points"]
+                robots.append({"team": int(team), "alliance": alliance, **path})
+        return {**info, "auto_s": self.auto_s[season], "field": self.geometry(season), "robots": robots}
 
     def movement(self, team: int, season: int, match: str | None = None) -> dict:
         """Heat map, usual drives, autonomous paths and favourite spots of a team: in one match as it was
