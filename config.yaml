@@ -68,6 +68,10 @@ detection:
   alliance_min_p: 0.8
   tta: true                          # test-time augmentation (flips/scales) in `run`: fewer wrong team names, ~2x slower; false = faster
   static_window_s: 30.0              # detections fixed in the image this long are dropped (field structures; 30 s keeps parked/climbing robots; held-out: = or better than 10 s, off is worse)
+  person_model: person/best.pt       # data/models/...: segmentation model with class 0 = person; "" = no filter
+  person_max_share: 0.75             # a box this much one person's pixels, centred in their top person_upper, and detected
+  person_upper: 0.45                 # less surely than person_max_conf is a head or a hat, not a robot
+  person_max_conf: 0.5
   epochs_pretrain: 60
   epochs_finetune: 100
   batch: 8
@@ -75,6 +79,11 @@ detection:
   val_frac: 0.15
 
 tracking:
+  association: offline               # offline: each colour's 3 robot paths are chosen over the whole match (needs calibration); online: frame by frame
+  offline:                           # tracking/offline.py (other settings: config.py OfflineConfig)
+    min_conf: 0.05                   # detections this weak can still extend a path
+    max_interp_s: 12.0               # output: a lost robot is drawn between where it vanished and reappeared, up to this long
+    max_hold_s: 1.0                  # output: ... otherwise at its last detection this long, then no position
   field:  {max_speed: 5.0, gate_margin: 0.5, q_accel: 4.0, birth_min_sep: 0.6, ambiguity_radius: 1.5, meas_sigma: 4.0, jump: 0.5}
   pixel:  {max_speed: 900.0, gate_margin: 40.0, q_accel: 2000.0, birth_min_sep: 15.0, ambiguity_radius: 60.0, meas_sigma: 4.0, jump: 40.0}
   mahalanobis_gate: 9.21            # chi2(2 dof, 0.99)

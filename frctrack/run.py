@@ -16,6 +16,7 @@ from frctrack.calibration.reference import ReferenceCalibrator, load_references
 from frctrack.config import Config, SeasonConfig
 from frctrack.detection.autolabel import in_masks
 from frctrack.detection.infer import Detector, StaticFilter
+from frctrack.detection.people import PersonFilter
 from frctrack.detection.train_detector import detector_weight_list, detector_weights
 from frctrack.identity.appearance import Embedder, robot_picture
 from frctrack.identity.locker import IdentityLocker
@@ -28,9 +29,11 @@ from frctrack.ingest.video import VideoReader
 from frctrack.output.render import render_video
 from frctrack.output.writer import write_tracks
 from frctrack.tracking.follow import Follower
+from frctrack.tracking.offline import Obs, PlannedTracker, plan_match
+from frctrack.tracking import stitch
 from frctrack.tracking.reid import hsv_embedding
 from frctrack.tracking.smoother import fill_gaps, rts_smooth
-from frctrack.tracking.tracker import Tracker
+from frctrack.tracking.tracker import ALLIANCES, Tracker
 
 log = logging.getLogger(__name__)
 BATCH = 8
@@ -85,6 +88,51 @@ def _batches(reader: VideoReader):
         yield batch
 
 
+def _frames(cfg: Config, season: SeasonConfig, reader, detector, cuts, calibrator, people):
+    """Each processed frame with its camera registration and its detections, graphics and people removed."""
+    hi = cfg.detection.conf_high
+    for frames in _batches(reader):
+        for frame, dets in zip(frames, detector([f.image for f in frames])):
+            fun = {"frame": frame.idx, "raw": sum(d.conf >= hi for d in dets)}
+            cut = cuts(frame.image)
+            calib = calibrator.update(frame.image, cut) if calibrator is not None else None
+            dets = [d for d in dets if not _on_overlay(d, calib, reader.size, season.overlay_masks)]
+            fun["masks"] = sum(d.conf >= hi for d in dets)
+            if people is not None:
+                dets = people(frame.image, dets, cut)
+            fun["people"] = sum(d.conf >= hi for d in dets)
+            yield frame, cut, calib, dets, fun
+
+
+def _first_pass(cfg: Config, field: Field, feed, embedder, expected: int):
+    """For whole-match association: keep what every frame holds, place the detections on the field, and picture
+    them so that look-alike pieces of track can be told apart. `feed` is `_frames`."""
+    sc, min_conf = cfg.tracking.field, cfg.tracking.offline.min_conf
+    kept, times = [], []
+    seen = {a: [] for a in ALLIANCES}
+    for r, (frame, cut, calib, dets, fun) in enumerate(feed):
+        if r % 100 == 0:
+            log.info("progress %d/%d", int(0.75 * r), expected)
+        here = {a: [] for a in ALLIANCES}
+        if calib.valid:
+            measure = _field_measure(calib, field, sc.meas_sigma, cfg.calibration.field_margin_m,
+                                     cfg.calibration.centre_offset_m)
+            for d in dets:
+                if d.alliance in here and d.conf >= min_conf and (m := measure(d)) is not None:
+                    here[d.alliance].append(Obs(r, frame.t_s, m[0], d))
+        if embedder is not None and r % cfg.identity.appearance_every_n == 0:
+            pictured = [(o, robot_picture(frame.image, o.det.xyxy)) for a in ALLIANCES for o in here[a]]
+            pictured = [(o, picture) for o, picture in pictured if picture is not None]
+            if pictured:
+                for (o, _), v in zip(pictured, embedder([picture for _, picture in pictured])):
+                    o.look = v
+        for a in ALLIANCES:
+            seen[a].append(here[a])
+        kept.append((cut, calib, dets, fun))
+        times.append(frame.t_s)
+    return kept, seen, times
+
+
 def _git_sha() -> str:
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
@@ -105,8 +153,9 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     clock = match_clock(cfg, season, video, match_start_s, timer)
     log.info("match clock: start %.2fs, teleop %.2fs", clock.auto_start_s, clock.teleop_start_s)
     log.info("live score: %d changes read from the overlay", live_scores(cfg, season, video, clock, out_dir, timer))
-    reader = VideoReader(video, cfg.ingest.process_fps, t_from=max(0.0, clock.auto_start_s - 1.0),
-                         t_to=clock.end_s + 1.0)
+    open_video = lambda: VideoReader(video, cfg.ingest.process_fps, t_from=max(0.0, clock.auto_start_s - 1.0),  # noqa: E731
+                                     t_to=clock.end_s + 1.0)
+    reader = open_video()
     refs = load_references(cfg.data, match_key.split("_")[0]) if field is not None else []
     space = "field" if refs else "pixel"
     if space == "pixel":
@@ -128,9 +177,18 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             embedder = Embedder(weights)
         else:
             log.warning("no appearance model at %s: names come from the reads alone", weights)
+    people = None
+    if cfg.detection.person_model:
+        weights = cfg.data / "models" / cfg.detection.person_model
+        if weights.exists():
+            people = PersonFilter(weights, cfg.detection.person_max_share, cfg.detection.person_max_conf,
+                                  cfg.detection.person_upper, cfg.detection.person_every_n)
+        else:
+            log.warning("no person model at %s: people can be taken for robots", weights)
     look_row, look_tid, look_vec = [], [], []
-    tracker = Tracker(cfg.tracking, space)
-    follower = Follower(cfg.tracking.follow_max_s, cfg.tracking.follow_min_score) if cfg.tracking.follow_max_s > 0 else None
+    offline = cfg.tracking.association == "offline" and space == "field"
+    follower = Follower(cfg.tracking.follow_max_s, cfg.tracking.follow_min_score) \
+        if cfg.tracking.follow_max_s > 0 and not offline else None
     locker = IdentityLocker(schedule, cfg.identity)
     sc = cfg.tracking.field if space == "field" else cfg.tracking.pixel
     R_px = np.eye(2) * cfg.tracking.pixel.meas_sigma ** 2
@@ -142,110 +200,117 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     meas_z, meas_R, times = [], [], []
     calib_ok = 0
     expected = max(1, round((clock.end_s + 1.0 - max(0.0, clock.auto_start_s - 1.0)) * reader.out_fps))
-    for frames in _batches(reader):
-        for frame, dets in zip(frames, detector([f.image for f in frames])):
-            r = len(times)
-            if r % 100 == 0:
-                log.info("progress %d/%d", r, expected)      # the app's progress bar reads this line
-            hi = cfg.detection.conf_high
-            fun = {"frame": frame.idx, "raw": sum(d.conf >= hi for d in dets)}
-            cut = cuts(frame.image)
-            calib = calibrator.update(frame.image, cut) if calibrator is not None else None
-            dets = [d for d in dets if not _on_overlay(d, calib, reader.size, season.overlay_masks)]
-            fun["masks"] = sum(d.conf >= hi for d in dets)
+    hi = cfg.detection.conf_high
+    feed = _frames(cfg, season, reader, detector, cuts, calibrator, people)
+    if offline:
+        kept, observed, times_1 = _first_pass(cfg, field, feed, embedder, expected)
+        if not kept:
+            raise RuntimeError("no frames processed")
+        log.info("choosing the robots' paths over the whole match")
+        tracker = PlannedTracker(cfg.tracking, plan_match(observed, times_1, reader.out_fps, cfg.tracking.offline))
+        feed = ((frame, *stored) for frame, stored in zip(open_video(), kept))       # the same frames once more
+    else:
+        tracker = Tracker(cfg.tracking, space)
+    # the app's progress bar reads the "progress" lines; the first pass is about three quarters of the work
+    done, share = (int(0.75 * expected), 0.25) if offline else (0, 1.0)
+    for frame, cut, calib, dets, fun in feed:
+        r = len(times)
+        if r % 100 == 0:
+            log.info("progress %d/%d", done + int(share * r), expected)
+        if not offline:                  # the whole-match search weighs standing boxes itself
             for d in dets:
                 d.embedding = hsv_embedding(frame.image, d.xyxy, d.bumper_xyxy)
             protect = tracker.moved_boxes(frame.t_s, cfg.tracking.static_protect_s,
-                                         cfg.tracking.static_protect_m if calibrator is not None else 40.0)
+                                          cfg.tracking.static_protect_m if calibrator is not None else 40.0)
             dets = static(frame.t_s, dets, cut, protect=protect)
-            fun["static"] = sum(d.conf >= hi for d in dets)
-            fun["no_alliance"] = sum(d.conf >= hi and d.alliance is None for d in dets)
-            if calibrator is None:
-                measure = lambda d: (d.ground_px, R_px)  # noqa: E731
-            else:
-                calib_ok += calib.valid
-                measure = _field_measure(calib, field, sc.meas_sigma, margin,
-                                         cfg.calibration.centre_offset_m) if calib.valid else None
-                if calib.valid and (cut or r % cfg.calibration.fixed_every_n == 0):
-                    calib_rows.append({"frame": frame.idx, "ref": calib.ref.name, "M": calib.floor.M.round(6).tolist()})
-            fun["in_field"] = sum(d.conf >= hi and (measure is None or measure(d) is not None) for d in dets) if measure is not None else 0
-            tracks = tracker.step(frame.t_s, dets, measure)
-            fun["matched"] = sum(1 for tr in tracks if tr.det is not None and not tr.det.followed)
-            funnel_rows.append(fun)
-            if follower is not None and measure is not None:
-                # Keep a box on robots the detector missed: their last detected appearance, found again.
-                if cut:
-                    follower.reset()
-                for tr in tracks:
-                    if tr.det is not None:
-                        follower.remember(tr.track_id, frame.image, tr.det, frame.t_s)
-                taken = [d.xyxy for d in dets]
-                for tr in tracks:
-                    if tr.det is None and tr.born and not tr.released:
-                        d = follower.follow(tr.track_id, frame.image, frame.t_s, taken, tr.alliance)
-                        m = measure(d) if d is not None else None
-                        if m is not None and tracker.update_followed(tr, d, m[0], m[1] * cfg.tracking.follow_r_scale,
-                                                                     frame.t_s):
-                            taken.append(d.xyxy)
-            mt = clock.match_time(frame.t_s)
-            # Bumper OCR, constrained to each track's alliance.
-            reads, crops, cands, tids, alls = {}, [], [], [], []
+        fun["static"] = sum(d.conf >= hi for d in dets)
+        fun["no_alliance"] = sum(d.conf >= hi and d.alliance is None for d in dets)
+        if calibrator is None:
+            measure = lambda d: (d.ground_px, R_px)  # noqa: E731
+        else:
+            calib_ok += calib.valid
+            measure = _field_measure(calib, field, sc.meas_sigma, margin,
+                                     cfg.calibration.centre_offset_m) if calib.valid else None
+            if calib.valid and (cut or r % cfg.calibration.fixed_every_n == 0):
+                calib_rows.append({"frame": frame.idx, "ref": calib.ref.name, "M": calib.floor.M.round(6).tolist()})
+        fun["in_field"] = sum(d.conf >= hi and (measure is None or measure(d) is not None) for d in dets) if measure is not None else 0
+        tracks = tracker.step(frame.t_s, dets, measure)
+        fun["matched"] = sum(1 for tr in tracks if tr.det is not None and not tr.det.followed)
+        funnel_rows.append(fun)
+        if follower is not None and measure is not None:
+            # Keep a box on robots the detector missed: their last detected appearance, found again.
+            if cut:
+                follower.reset()
             for tr in tracks:
-                b = None
-                if tr.det is not None and not tr.det.followed:      # followed boxes are not read (no OCR on guesses)
-                    b = tr.det.bumper_xyxy
-                    if b is None:                     # no bumper box: its band is in the robot box's bottom
-                        x1, y1, x2, y2 = tr.det.xyxy
-                        b = np.array([x1, y2 - 0.45 * (y2 - y1), x2, y2])
-                if b is not None and b[3] - b[1] >= cfg.identity.bumper_min_px:
-                    crops.append(bumper_crop(frame.image, b))
-                    cands.append(schedule.teams(tr.alliance))
-                    tids.append(tr.track_id)
-                    alls.append(tr.alliance)
-            if ocr is not None and crops and r % cfg.identity.read_every_n == 0:
-                for tid, res in zip(tids, ocr.score_batch(crops, cands, alls)):
-                    reads[tid] = res
-                    tl_reads.append((r, tid, *res))
-            if save_crops and r % cfg.identity.crop_every_n == 0:
-                for tid, crop in zip(tids, crops):
-                    p = crops_dir / f"{tid}" / f"{frame.idx:06d}.jpg"
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    cv2.imwrite(str(p), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                    crop_rows.append({"row": r, "frame": frame.idx, "track_id": tid,
-                                      "crop_path": str(p.relative_to(cfg.data)), "quality": reads.get(tid, (None, np.nan))[1]})
-            if embedder is not None and r % cfg.identity.appearance_every_n == 0:
-                seen = [(tr.track_id, robot_picture(frame.image, tr.det.xyxy)) for tr in tracks
-                        if tr.det is not None and not tr.det.followed]
-                seen = [(tid, picture) for tid, picture in seen if picture is not None]
-                if seen:
-                    look_vec.extend(embedder([picture for _, picture in seen]))
-                    look_row.extend([r] * len(seen))
-                    look_tid.extend(tid for tid, _ in seen)
-            locker.update(r, mt, reads, {tr.track_id: tr.pos.copy() if tr.born else None for tr in tracks})
-            times.append(frame.t_s)
-            tl_born.append([tr.born for tr in tracks])
-            tl_matched.append([tr.det is not None for tr in tracks])
-            tl_pos.append([tr.pos.copy() for tr in tracks])
-            tl_reacq.append([tr.reacquired_t == frame.t_s or tr.released for tr in tracks])
-            tl_jump.append([tr.jumped for tr in tracks])
-            zs, Rs = [], []
+                if tr.det is not None:
+                    follower.remember(tr.track_id, frame.image, tr.det, frame.t_s)
+            taken = [d.xyxy for d in dets]
             for tr in tracks:
-                m = measure(tr.det) if tr.det is not None and measure is not None else None
-                zs.append(m[0] if m is not None else np.full(2, np.nan))
-                Rs.append(m[1] if m is not None else np.eye(2))
-            meas_z.append(zs)
-            meas_R.append(Rs)
-            for tr in tracks:
-                box = tr.det.xyxy if tr.det is not None else np.full(4, np.nan)
-                bump = tr.det.bumper_xyxy if tr.det is not None and tr.det.bumper_xyxy is not None else np.full(4, np.nan)
-                rows.append({"frame": frame.idx, "video_t_s": frame.t_s, "match_time_s": mt,
-                             "period": clock.period(frame.t_s), "track_id": tr.track_id, "alliance": tr.alliance,
-                             "born": tr.born, "x_f": tr.pos[0], "y_f": tr.pos[1], "vx_f": tr.vel[0], "vy_f": tr.vel[1],
-                             "is_coasting": bool(tr.is_coasting or not tr.born),
-                             "box_x1": box[0], "box_y1": box[1], "box_x2": box[2], "box_y2": box[3],
-                             "box_conf": tr.det.conf if tr.det is not None else np.nan,
-                             "bumper_x1": bump[0], "bumper_y1": bump[1], "bumper_x2": bump[2], "bumper_y2": bump[3],
-                             "calibrated": bool(calib is not None and calib.valid)})
+                if tr.det is None and tr.born and not tr.released:
+                    d = follower.follow(tr.track_id, frame.image, frame.t_s, taken, tr.alliance)
+                    m = measure(d) if d is not None else None
+                    if m is not None and tracker.update_followed(tr, d, m[0], m[1] * cfg.tracking.follow_r_scale,
+                                                                 frame.t_s):
+                        taken.append(d.xyxy)
+        mt = clock.match_time(frame.t_s)
+        # Bumper OCR, constrained to each track's alliance.
+        reads, crops, cands, tids, alls = {}, [], [], [], []
+        for tr in tracks:
+            b = None
+            if tr.det is not None and not tr.det.followed:      # followed boxes are not read (no OCR on guesses)
+                b = tr.det.bumper_xyxy
+                if b is None:                     # no bumper box: its band is in the robot box's bottom
+                    x1, y1, x2, y2 = tr.det.xyxy
+                    b = np.array([x1, y2 - 0.45 * (y2 - y1), x2, y2])
+            if b is not None and b[3] - b[1] >= cfg.identity.bumper_min_px:
+                crops.append(bumper_crop(frame.image, b))
+                cands.append(schedule.teams(tr.alliance))
+                tids.append(tr.track_id)
+                alls.append(tr.alliance)
+        if ocr is not None and crops and r % cfg.identity.read_every_n == 0:
+            for tid, res in zip(tids, ocr.score_batch(crops, cands, alls)):
+                reads[tid] = res
+                tl_reads.append((r, tid, *res))
+        if save_crops and r % cfg.identity.crop_every_n == 0:
+            for tid, crop in zip(tids, crops):
+                p = crops_dir / f"{tid}" / f"{frame.idx:06d}.jpg"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                cv2.imwrite(str(p), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                crop_rows.append({"row": r, "frame": frame.idx, "track_id": tid,
+                                  "crop_path": str(p.relative_to(cfg.data)), "quality": reads.get(tid, (None, np.nan))[1]})
+        if embedder is not None and r % cfg.identity.appearance_every_n == 0:
+            seen = [(tr.track_id, robot_picture(frame.image, tr.det.xyxy)) for tr in tracks
+                    if tr.det is not None and not tr.det.followed]
+            seen = [(tid, picture) for tid, picture in seen if picture is not None]
+            if seen:
+                look_vec.extend(embedder([picture for _, picture in seen]))
+                look_row.extend([r] * len(seen))
+                look_tid.extend(tid for tid, _ in seen)
+        locker.update(r, mt, reads, {tr.track_id: tr.pos.copy() if tr.born else None for tr in tracks})
+        times.append(frame.t_s)
+        tl_born.append([tr.born for tr in tracks])
+        tl_matched.append([tr.det is not None for tr in tracks])
+        tl_pos.append([tr.pos.copy() for tr in tracks])
+        tl_reacq.append([tr.reacquired_t == frame.t_s or tr.released for tr in tracks])
+        tl_jump.append([tr.jumped for tr in tracks])
+        zs, Rs = [], []
+        for tr in tracks:
+            m = measure(tr.det) if tr.det is not None and measure is not None else None
+            zs.append(m[0] if m is not None else np.full(2, np.nan))
+            Rs.append(m[1] if m is not None else np.eye(2))
+        meas_z.append(zs)
+        meas_R.append(Rs)
+        for tr in tracks:
+            box = tr.det.xyxy if tr.det is not None else np.full(4, np.nan)
+            bump = tr.det.bumper_xyxy if tr.det is not None and tr.det.bumper_xyxy is not None else np.full(4, np.nan)
+            rows.append({"frame": frame.idx, "video_t_s": frame.t_s, "match_time_s": mt,
+                         "period": clock.period(frame.t_s), "track_id": tr.track_id, "alliance": tr.alliance,
+                         "born": tr.born, "x_f": tr.pos[0], "y_f": tr.pos[1], "vx_f": tr.vel[0], "vy_f": tr.vel[1],
+                         "is_coasting": bool(tr.is_coasting or not tr.born),
+                         "box_x1": box[0], "box_y1": box[1], "box_x2": box[2], "box_y2": box[3],
+                         "box_conf": tr.det.conf if tr.det is not None else np.nan,
+                         "bumper_x1": bump[0], "bumper_y1": bump[1], "bumper_x2": bump[2], "bumper_y2": bump[3],
+                         "calibrated": bool(calib is not None and calib.valid)})
     F = len(times)
     if F == 0:
         raise RuntimeError("no frames processed")
@@ -254,17 +319,39 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
                     reads=tl_reads, jumped=np.array(tl_jump))
     if look_vec:
         tlog.looks = (np.array(look_row), np.array(look_tid), np.stack(look_vec))
-    save_log(tlog, out_dir / "tracklog.npz")
     tracklets, team_idx, conf, locked, tracklet_id = solve_identities(tlog, cfg.identity, reader.out_fps)
-    # Positions: RTS smoothing per track over its measurements (filter output when disabled).
     t_arr = np.array(times)
     z_arr, R_arr = np.array(meas_z), np.array(meas_R)
+    df = pd.DataFrame(rows)
+    if offline:
+        # One track per robot: with the teams named, gather each one's stretches, and rearrange everything alike.
+        source = stitch.sources(tlog.matched, team_idx, tracklet_id, z_arr, t_arr, sc.max_speed)
+        now = {(int(r), int(source[r, k])): k for r, k in zip(*np.nonzero(source >= 0))}   # (frame, old) -> track
+        team_idx = stitch.names_between(stitch.move(team_idx, source, -1), source)
+        conf = stitch.move(conf, source, 0.0)
+        locked = stitch.move(locked, source, False)
+        tracklet_id = stitch.move(tracklet_id, source, -1)
+        z_arr = stitch.move(z_arr, source, np.nan)
+        R_arr = stitch.move(R_arr, source, np.eye(2))
+        tlog = TrackLog(F, stitch.born(source), stitch.move(tlog.matched, source, False),
+                        np.nan_to_num(stitch.carry(tlog.pos, source)),
+                        stitch.move(tlog.reacquired, source, False) | stitch.switched(source),
+                        reads=[(r, now[r, k], *res) for r, k, *res in tl_reads if (r, k) in now],
+                        jumped=stitch.move(tlog.jumped, source, False))
+        if look_vec:
+            keep = [i for i, key in enumerate(zip(look_row, look_tid)) if key in now]
+            tlog.looks = (np.array([look_row[i] for i in keep]),
+                          np.array([now[look_row[i], look_tid[i]] for i in keep]), np.stack(look_vec)[keep])
+        for c in crop_rows:
+            c["track_id"] = now.get((c["row"], c["track_id"]), -1)
+        crop_rows = [c for c in crop_rows if c["track_id"] >= 0]
+        df = stitch.regroup(df, source)
+    save_log(tlog, out_dir / "tracklog.npz")
+    # Positions: RTS smoothing per track over its measurements (filter output when disabled).
     smooth = None
     if cfg.tracking.smoother == "rts":
-        breaks = np.array(tl_reacq)
         smooth = np.stack([rts_smooth(t_arr, z_arr[:, k], R_arr[:, k], sc.q_accel, sc.max_speed,
-                                      cfg.tracking.coast_velocity_tau_s, breaks[:, k]) for k in range(6)], axis=1)
-    df = pd.DataFrame(rows)
+                                      cfg.tracking.coast_velocity_tau_s, tlog.reacquired[:, k]) for k in range(6)], axis=1)
     rr = np.repeat(np.arange(F), 6)
     kk = np.tile(np.arange(6), F)
     if smooth is not None:
@@ -280,7 +367,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
         # Robots cannot leave the carpet: clamp (coasting extrapolation can overshoot the walls).
         df["x_m"] = df["x_m"].clip(0.0, field.length)
         df["y_m"] = df["y_m"].clip(0.0, field.width)
-    df["reacquired"] = np.array(tl_reacq).ravel()
+    df["reacquired"] = tlog.reacquired.ravel()
     unborn = ~df["born"].to_numpy()
     df.loc[unborn, ["x_m", "y_m", "vx", "vy"]] = np.nan
     teams = {a: schedule.teams(a) for a in ("red", "blue")}
@@ -291,8 +378,9 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     df["is_locked"] = locked[rr, kk] & (ti >= 0)
     df["tracklet"] = tracklet_id[rr, kk]
     # Undetected stretches: interpolate between detections or hold, never drift, and only for so long.
-    fill_gaps(df, sc.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s,
-              name_held_s=cfg.tracking.name_held_s)
+    off = cfg.tracking.offline
+    fill_gaps(df, sc.max_speed, max_interp_s=off.max_interp_s if offline else cfg.tracking.max_interp_s,
+              max_hold_s=off.max_hold_s if offline else cfg.tracking.max_hold_s, name_held_s=cfg.tracking.name_held_s)
     write_tracks(df, out_dir)
     with open(out_dir / "identity_events.jsonl", "w") as f:
         for e in locker.events:
@@ -307,6 +395,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     meta = {"match_key": match_key, "video": str(video), "space": space, "clock": clock.__dict__, "frames": F,
             "fps": reader.out_fps, "calibrated_frac": round(calib_ok / F, 3) if calibrator else None,
             "schedule": {"red": list(schedule.red), "blue": list(schedule.blue)},
+            "association": "offline" if offline else "online", "person_filter": people is not None,
             "ocr_model": str(ocr_dir) if ocr else None, "detector": "+".join(str(w) for w in det_w), "detector_tta": cfg.detection.tta,
             "n_reads": len(tl_reads), "n_tracklets": len(tracklets), "n_identity_events": len(locker.events),
             "git": _git_sha(), "seconds": round(time.time() - t_start, 1)}

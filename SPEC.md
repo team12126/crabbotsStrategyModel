@@ -31,8 +31,8 @@ frctrack/
   harvest/     tba.py manifest.py select.py download.py quality.py survey.py
   ingest/      video.py cuts.py match_clock.py sample_frames.py
   calibration/ field.py camera.py tags.py tag_search.py register.py reference.py manual.py homography.py
-  detection/   dataset.py autolabel.py train_detector.py infer.py
-  tracking/    kalman.py tracker.py reid.py smoother.py
+  detection/   dataset.py autolabel.py train_detector.py infer.py people.py
+  tracking/    kalman.py tracker.py offline.py stitch.py reid.py smoother.py
   identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py appearance.py looks.py robot_pictures.py train_appearance.py locker.py tracklets.py inherit_labels.py
   output/      writer.py render.py
   analytics/   interactions.py field_map.py roles.py label_roles.py irl.py report.py
@@ -66,6 +66,7 @@ datasets/<name>/                 materialised YOLO datasets (hard links)
 crops/<year>/<match>/<run stamp>/<track>/<frame>.jpg   (per run; labels reference these paths)
 splits/heldout.yaml              frozen held-out matches (never trained on)
 models/{detector,ocr,roles}/<name>/   weights + metrics.json
+models/person/best.pt            segmentation model for people (YOLOE-11L-seg saved with the one class "person")
 ```
 
 Manifest `matches` columns: match_key, year, event_key, comp_level, set/match number, red/blue
@@ -140,7 +141,35 @@ a planted error (box removed, added or recoloured) to measure the reviewer; test
 --heldout`) are reviewed twice independently and kept where both agree; a separate audit of finished labels
 gives the residual error rate.
 
-**Tracking** (`tracking/tracker.py`). Exactly 3 red + 3 blue slots, born on the first confident
+**People** (`detection/people.py`). Referees and field staff stand in front of the carpet, and a head or a hat there
+can be detected as a small robot. A segmentation model (`detection.person_model`, class 0 = person; run every
+`person_every_n` frames, since they move slowly) outlines the people, and a detection is dropped when at least
+`person_max_share` of its box is one person's pixels, its centre is in that person's top `person_upper` (head and
+shoulders) and its confidence is below `person_max_conf`. The two limits matter: robots partly hidden behind a person
+show around the torso, and a dark robot can pass for a person to the segmentation model. A test by box overlap alone
+was rejected for the same reason. The model file is made once:
+`m = YOLOE("yoloe-11l-seg.pt"); m.set_classes(["person"], m.get_text_pe(["person"])); m.save("data/models/person/best.pt")`;
+without it the filter is skipped with a warning.
+
+**Whole-match association** (`tracking/offline.py`, `tracking.association: offline`, field space only). A match is
+processed after the fact, so the tracker need not decide frame by frame, where one wrong decision (a scenery box, two
+robots touching) can hold a track for a long time. The video is read twice. First pass: detect, remove people, place
+every detection on the field and picture it. Then, per alliance: a second box on one robot is dropped; detections are
+joined into short *pieces*, ending a piece where two choices are nearly equal; and the three paths through the pieces
+that gain the most are found as a min-cost flow (an LP with a whole-number solution). A piece gains its seconds of
+detection weighted by confidence (an unmoving, weak piece is scenery and gains little); a link costs its gap, the
+distance to be driven (never more than `v_max` allows) and how unlike the two pieces look. Second pass: the chosen
+paths are played through the same loop as the online tracker, so bumper reading, naming and smoothing are the same;
+a link over a long gap or a large step is marked, so the team is decided afresh there. The static-detection filter is
+not used. Positions between detections are drawn up to `offline.max_interp_s` (12 s).
+
+**One track per robot** (`tracking/stitch.py`, offline association only). The paths above can still hand over to
+another robot, and a robot lost and found again can come back on another path. After the teams are named, each
+alliance's stretches are gathered again: a team's named stretches make up its track, unnamed ones join the track they
+continue best, so track 0-2 is red team 1-3 and 3-5 blue team 1-3 in schedule order. The track log, the per-frame
+table and the crop list are all rearranged alike before anything is written.
+
+**Online tracking** (`tracking/tracker.py`; `association: online`, and always in pixel space). Exactly 3 red + 3 blue slots, born on the first confident
 unclaimed detection, never deleted. CV Kalman on (x, y, vx, vy) in metres (speed clamped, velocity
 decays while coasting). Association per alliance (hard constraint) by Hungarian on
 Mahalanobis-normalised distance + appearance (HSV histogram, EMA only when unambiguous), gated by

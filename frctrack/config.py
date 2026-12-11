@@ -150,6 +150,11 @@ class DetectionConfig:
     val_frac: float = 0.15
     tta: bool = False                  # test-time augmentation in `run` (higher recall, slower)
     static_window_s: float = 10.0      # detections fixed in the image this long are dropped (field structures)
+    person_model: str = ""             # data/models/<this>: segmentation model with class 0 = person ("" = no filter)
+    person_max_share: float = 0.75     # a box this much one person's pixels, over their head and shoulders, ...
+    person_upper: float = 0.45         # (... meaning its centre is in this top part of the person) ...
+    person_max_conf: float = 0.5       # ... and detected less surely than this, is the person, not a robot
+    person_every_n: int = 5            # find the people every n-th processed frame
 
 
 @dataclass(frozen=True)
@@ -162,6 +167,40 @@ class SpaceConfig:
     ambiguity_radius: float
     meas_sigma: float          # measurement std; for field space it is in pixels, propagated via H
     jump: float = 0.5          # innovation beyond this marks a possible change of robot
+
+
+@dataclass(frozen=True)
+class OfflineConfig:
+    """Whole-match association (tracking/offline.py). Distances in metres, times in seconds."""
+    min_conf: float = 0.05            # weaker detections are not used
+    piece_gap_s: float = 0.4          # a piece ends after this long without a detection
+    piece_gate_m: float = 0.8         # ... and takes detections this close to where it is heading (+ speed x gap)
+    piece_speed: float = 4.0
+    crowd_m: float = 1.0              # two candidates this close ...
+    ambiguous_m: float = 0.5          # ... and this nearly equal: stop both pieces rather than guess
+    dup_iou: float = 0.45             # two boxes of one colour overlapping this much are one robot
+    dup_inside: float = 0.7           # ... or this much of the smaller inside the larger, within dup_m
+    dup_m: float = 0.6
+    single_conf: float = 0.3          # a lone detection needs this confidence to be considered
+    v_max: float = 6.0                # a link between pieces must be drivable
+    link_margin_m: float = 0.8
+    max_gap_s: float = 20.0
+    successors: int = 40              # links kept per piece
+    conf_floor: float = 0.02          # reward per second of detection: min(conf, conf_cap) - conf_floor
+    conf_cap: float = 0.7
+    gap_cost: float = 0.04            # per second between linked pieces
+    dist_cost: float = 0.1            # x distance / drivable distance
+    look_cost: float = 1.2            # x (1 - cosine) of the two pieces' appearance
+    link_cost: float = 0.02
+    end_cost: float = 0.01            # per second of match not covered before a path starts / after it ends
+    still_m: float = 0.4              # a piece that never moves and is weakly detected is scenery
+    still_conf: float = 0.35
+    still_s: float = 3.0
+    still_weight: float = 0.1
+    break_gap_s: float = 1.0          # after a link over a gap this long, or ...
+    break_dist_m: float = 1.0         # ... a step this large, the team is decided afresh
+    max_interp_s: float = 12.0        # output: interpolate between detections across gaps up to this long
+    max_hold_s: float = 1.0           # output: report a lost robot at its last detection this long
 
 
 @dataclass(frozen=True)
@@ -188,6 +227,8 @@ class TrackingConfig:
     follow_max_s: float = 0.0          # visual following of missed robots for up to this long (0 = off)
     follow_min_score: float = 0.6      # template match (normalised correlation) needed
     follow_r_scale: float = 4.0        # measurement variance multiplier for followed boxes
+    association: str = "online"        # "offline": each alliance's paths are chosen over the whole match (field space)
+    offline: OfflineConfig = OfflineConfig()
 
 
 @dataclass(frozen=True)

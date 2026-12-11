@@ -815,7 +815,8 @@ def cmd_reassign(args) -> None:
     from frctrack.tracking.smoother import fill_gaps
 
     space = cfg.tracking.field if meta.get("space") == "field" else cfg.tracking.pixel
-    fill_gaps(df, space.max_speed, max_interp_s=cfg.tracking.max_interp_s, max_hold_s=cfg.tracking.max_hold_s,
+    gaps = cfg.tracking.offline if meta.get("association") == "offline" else cfg.tracking
+    fill_gaps(df, space.max_speed, max_interp_s=gaps.max_interp_s, max_hold_s=gaps.max_hold_s,
               name_held_s=cfg.tracking.name_held_s)
     write_tracks(df, run_dir)
     meta["n_tracklets"] = len(tracklets)
