@@ -5,8 +5,8 @@ It runs on the user's own computer; nothing is uploaded.
 
 ## Install (Windows 10 / 11, 64-bit)
 
-Run `CrabbotsScout-<version>-Setup.exe` (the `-Setup-1.bin`, `-2.bin` ... files belong in the same folder). It installs
-for the current user, no administrator rights, asks where to keep the data (videos, results, models) and puts Crabbots
+Run `CrabbotsScout-<version>-Installer.exe`, one file of about 3 GB that unpacks itself into a temporary folder and opens
+the installer. It installs for the current user, no administrator rights, asks where to keep the data (videos, results, models) and puts Crabbots
 Scout in the Start menu and on the desktop. The first start copies the models into the data folder (a minute or two).
 Without the installer: unzip `CrabbotsScout-<version>-portable.zip` and start `Crabbots Scout.exe`; the data then stays in
 `data\` next to it. The package carries no videos, runs or example matches: users bring their own videos.
@@ -74,7 +74,10 @@ On the Windows PC, with the project's virtual environment:
     .venv\Scripts\python.exe packaging\build_windows.py --no-installer --no-zip   # just the program folder
 
 It writes to `Y:\crabbotsAI\dist` (`--out` changes it): the program folder `CrabbotsScout\`, the installer
-(`CrabbotsScout-<version>-Setup.exe` + `.bin` slices), the portable zip, `README-WINDOWS.txt` and `SHA256SUMS.txt`.
+(`CrabbotsScout-<version>-Setup.exe` + `.bin` slices), the portable zip, `README-WINDOWS.txt` and `SHA256SUMS.txt`, and
+the one file to hand out, `CrabbotsScout-<version>-Installer.exe` (the installer parts packed into one self-unpacking
+program, `packaging/single_file.cs`), in `Y:\crabbotsAI\download` (`--download`). `--wrap-only` repacks that file from
+the parts already in `--out`.
 The embeddable Python is downloaded once into `dist\_cache`; the packages are copied from the venv; the models and the
 viewer's files (`<data>\.cache\web`) come from the data folder; Inno Setup is installed with winget when missing. The
 build stops if a video, a run or a dataset would end up in the package, and checks that the package's own Python

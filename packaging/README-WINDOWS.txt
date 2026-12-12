@@ -20,10 +20,11 @@ WHAT YOU NEED
 
 
 INSTALL
-  Run  CrabbotsScout-{version}-Setup.exe.  The files named  CrabbotsScout-{version}-Setup-1.bin, -2.bin ...  must be in
-  the same folder as Setup.exe (they are parts of the installer; there is no administrator prompt).
-  Setup asks where to keep your data (videos, results, models). The first time the program starts it copies the models
-  into that folder, which takes a minute or two.
+  Run  CrabbotsScout-{version}-Installer.exe.  It is one file (about 3 GB). It first unpacks itself into a temporary
+  folder (needs about 3.5 GB free there, and is removed afterwards) and then opens the installer; there is no
+  administrator prompt.
+  The installer asks where to keep your data (videos, results, models). The first time the program starts it copies the
+  models into that folder, which takes a minute or two.
 
   Windows may say "Windows protected your PC" because the installer is not signed: choose "More info", then "Run anyway".
 

@@ -15,6 +15,10 @@ Output, in --out (default Y:\\crabbotsAI\\dist):
     CrabbotsScout-<version>-portable.zip
     README-WINDOWS.txt, SHA256SUMS.txt
 
+and, in --download (default Y:\\crabbotsAI\\download), the one file to hand out:
+
+    CrabbotsScout-<version>-Installer.exe   the installer parts packed into one self-unpacking file (single_file.cs)
+
 Nothing of the user's work goes in: no videos, runs, calibration, frames, labels or datasets. The build checks that
 (`forbidden`) and stops if it finds any. Re-running it only copies what changed.
 """
@@ -26,6 +30,7 @@ import os
 import re
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import urllib.request
@@ -436,6 +441,44 @@ def make_installer(root: Path, out: Path, dist: Path, version: str) -> list[Path
     return sorted(dist.glob(f"{FOLDER}-{version}-Setup*"))
 
 
+MAGIC = b"CSCOUT01"
+
+
+def make_single(root: Path, parts: list[Path], target: Path) -> Path:
+    """The installer as one file: a small program (packaging/single_file.cs) with the installer parts appended."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stub = target.with_suffix(".stub.exe")
+    cmd = [str(CSC), "/nologo", "/target:winexe", "/optimize+", f"/win32icon:{root / 'app' / 'icon.ico'}",
+           "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", f"/out:{stub}", str(root / "packaging" / "single_file.cs")]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not stub.is_file():
+        raise SystemExit("the single-file installer did not compile:\n" + r.stdout + r.stderr)
+    names = [p.name for p in parts]
+    if not any(n.endswith("-Setup.exe") for n in names) or len(names) < 2:
+        raise SystemExit("the installer parts are missing: " + ", ".join(names))
+    say(f"writing {target.name}")
+    table: list[tuple[str, int, int]] = []
+    with open(target, "wb") as dst:
+        with open(stub, "rb") as f:
+            shutil.copyfileobj(f, dst, 8 << 20)
+        for part in parts:
+            # Every part keeps its name: Inno finds the .bin parts from the name of Setup.exe.
+            name = part.name
+            start = dst.tell()
+            with open(part, "rb") as f:
+                shutil.copyfileobj(f, dst, 8 << 20)
+            table.append((name, start, dst.tell() - start))
+        where = dst.tell()
+        dst.write(struct.pack("<i", len(table)))
+        for name, start, length in table:
+            raw = name.encode("utf-8")
+            dst.write(bytes([len(raw)]) + raw)  # .NET BinaryWriter string: 7-bit length prefix, names are short
+            dst.write(struct.pack("<qq", start, length))
+        dst.write(struct.pack("<q", where) + MAGIC)
+    stub.unlink()
+    return target
+
+
 def make_zip(out: Path, zip_path: Path) -> None:
     say(f"writing {zip_path.name}")
     zip_path.unlink(missing_ok=True)
@@ -458,6 +501,8 @@ def main() -> None:
     p.add_argument("--venv", type=Path, default=Path(r"Y:\crabbotsAI\crabbotsStrategyModel\.venv"))
     p.add_argument("--data", type=Path, default=Path(r"Y:\crabbotsAI\frctrack_data"), help="the data folder with the models")
     p.add_argument("--out", type=Path, default=Path(r"Y:\crabbotsAI\dist"))
+    p.add_argument("--download", type=Path, default=Path(r"Y:\crabbotsAI\download"), help="where the one-file installer goes")
+    p.add_argument("--wrap-only", action="store_true", help="only pack the installer parts already in --out into the one-file installer")
     p.add_argument("--no-installer", action="store_true")
     p.add_argument("--no-zip", action="store_true")
     p.add_argument("--no-smoke", action="store_true")
@@ -467,6 +512,11 @@ def main() -> None:
     root, dist = a.root.resolve(), a.out
     sys.path.insert(0, str(root))
     version = version_of(root)
+    if a.wrap_only:
+        parts = sorted(dist.glob(f"{FOLDER}-{version}-Setup*"))
+        single = make_single(root, parts, a.download / f"{FOLDER}-{version}-Installer.exe")
+        say(f"{single}  {single.stat().st_size / 1e9:.2f} GB  sha256 {sha256(single)}")
+        return
     out = dist / FOLDER
     out.mkdir(parents=True, exist_ok=True)
     say(f"Crabbots Scout {version}: {root} -> {out}")
@@ -491,6 +541,7 @@ def main() -> None:
     made: list[Path] = []
     if not a.no_installer:
         made += make_installer(root, out, dist, version)
+        made.append(make_single(root, list(made), a.download / f"{FOLDER}-{version}-Installer.exe"))
     if not a.no_zip:
         z = dist / f"{FOLDER}-{version}-portable.zip"
         make_zip(out, z)
