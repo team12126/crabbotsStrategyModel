@@ -117,6 +117,22 @@ def cmd_harvest(args) -> None:
     print(year_report(manifest))
 
 
+def cmd_add_video(args) -> None:
+    """Use your own file as a match's video. A downloaded video is never replaced; a file added before is."""
+    from frctrack.harvest.download import kept_video
+    from frctrack.ingest.importing import import_video
+
+    cfg = _setup(args)
+    note = cfg.data / "app" / "own" / f"{args.match}.txt"          # which videos came from the user's own files
+    have = kept_video(cfg.data, args.match)
+    if have is not None and not note.exists():
+        raise SystemExit(f"{args.match} already has a downloaded video: {have}")
+    dest = have or cfg.data / "videos" / args.match[:4] / args.match.split("_")[0] / f"{args.match}.mp4"
+    print(f"{args.match}: {import_video(args.video, dest)} -> {dest}")
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(str(args.video.resolve()), encoding="utf-8")
+
+
 def cmd_keep(args) -> None:
     """Download full videos (kept) for N qualification matches from distinct events; with
     --heldout they are appended to data/splits/heldout.yaml and never used for training."""
@@ -474,18 +490,20 @@ def cmd_calibrate(args) -> None:
         # Automatic: field keypoints predicted on frames around --t (static camera), camera fitted to them.
         from ultralytics import YOLO
 
-        from frctrack.calibration.keypoints import fit_from_keypoints, keypoint_names, predict
+        from frctrack.calibration.keypoints import calibrate_video, keypoint_names, steady_view
         from frctrack.calibration.reference import save_reference
 
         model = YOLO(str(cfg.data / "models" / "keypoints" / args.keypoints / "best.pt"))
-        imgs = [reader.frame_at(min(max(0.0, args.t + dt), reader.duration_s - 0.1)).image for dt in np.linspace(-8, 8, 9)]
-        pts = predict(model, imgs, keypoint_names(_keypoint_fields(args)), year)
-        h, w = frame.image.shape[:2]
-        fit = fit_from_keypoints(pts, field, (w, h), frame.image)
-        if fit is None:
-            raise SystemExit(f"automatic calibration failed ({len(pts)} keypoints found); mark points by hand")
-        ref = save_reference(cfg.data, event_key, name, frame.image, {k: v.tolist() for k, v in pts.items()},
-                             field.points3d, fit[2], {}, cfg.calibration.max_reproj_px)
+        found = calibrate_video(model, reader, args.t, keypoint_names(_keypoint_fields(args)), field)
+        if found is None:
+            if not steady_view(reader, args.t):
+                raise SystemExit("automatic calibration failed: this video has no steady view of the field")
+            raise SystemExit("automatic calibration failed: too few field points agree on a camera; mark points by hand")
+        (cam, rms, region, used), image, t = found
+        frame = reader.frame_at(t)
+        name = args.name or f"{args.match}_t{int(t)}"
+        ref = save_reference(cfg.data, event_key, name, image, {k: v.tolist() for k, v in used.items()},
+                             field.points3d, region, {}, cfg.calibration.max_reproj_px, fitted=(cam, rms))
     elif args.auto:
         from frctrack.calibration.tags import TagDetector, as_points, observe
 
@@ -794,7 +812,7 @@ def cmd_reassign(args) -> None:
     import numpy as np
     import pandas as pd
 
-    from frctrack.identity.tracklets import load_log, solve_identities
+    from frctrack.identity.tracklets import hide_unsure, load_log, solve_identities
     from frctrack.output.writer import read_tracks, write_tracks
 
     cfg = _setup(args)
@@ -815,11 +833,14 @@ def cmd_reassign(args) -> None:
     from frctrack.tracking.smoother import fill_gaps
 
     space = cfg.tracking.field if meta.get("space") == "field" else cfg.tracking.pixel
-    gaps = cfg.tracking.offline if meta.get("association") == "offline" else cfg.tracking
+    offline = meta.get("association") == "offline"
+    gaps = cfg.tracking.offline if offline else cfg.tracking
     fill_gaps(df, space.max_speed, max_interp_s=gaps.max_interp_s, max_hold_s=gaps.max_hold_s,
-              name_held_s=cfg.tracking.name_held_s)
+              name_held_s=cfg.tracking.name_held_s, name_near_s=cfg.tracking.offline.name_near_s if offline else 0.0)
+    hide_unsure(df, tracklets, cfg.identity.appearance_min_agree)
     write_tracks(df, run_dir)
     meta["n_tracklets"] = len(tracklets)
+    meta["appearance_agreement"] = {t.alliance: round(t.agreement, 3) for t in tracklets}
     meta["eval"] = evaluate_run(cfg, args, run_dir)
     (run_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
     print(json.dumps(meta["eval"], indent=2))
@@ -1096,7 +1117,7 @@ def cmd_eval_keypoint_calibration(args) -> None:
             if fit is None:
                 rows.append({"event": ev, "n_points": len(pts), "ok": False})
                 continue
-            cam, rms, _ = fit
+            cam, rms = fit[:2]
             g = np.array([[x, y] for x in np.arange(0.5, field.length, 1.0) for y in np.arange(0.5, field.width, 1.0)])
             px = ref.camera.floor_to_pixel(g)
             inside = (px[:, 0] >= 0) & (px[:, 0] < w) & (px[:, 1] >= ref.region[:, 1].min()) & (px[:, 1] < ref.region[:, 1].max())
@@ -1247,6 +1268,11 @@ def main(argv: list[str] | None = None) -> None:
     k.add_argument("--matches", nargs="*")
     k.add_argument("--heldout", action="store_true")
     k.set_defaults(func=cmd_keep)
+
+    av = sub.add_parser("add-video", help="use your own video file for a match, made into the format the pipeline expects")
+    av.add_argument("--match", required=True)
+    av.add_argument("--video", type=Path, required=True)
+    av.set_defaults(func=cmd_add_video)
 
     sm = sub.add_parser("sample", help="export frames from a kept video for labeling")
     sm.add_argument("--match", required=True)
@@ -1437,7 +1463,7 @@ def main(argv: list[str] | None = None) -> None:
     scp.set_defaults(func=cmd_scores)
     evp = sub.add_parser("event", help="scout an event: download videos, auto-calibrate, track all matches, profiles")
     evp.add_argument("--event", required=True)
-    evp.add_argument("--keypoints", default="v1", help="field keypoint model for automatic calibration")
+    evp.add_argument("--keypoints", default="v3b", help="field keypoint model for automatic calibration")
     evp.add_argument("--calib-t", type=float, default=60.0, help="video time used for the calibration frame")
     evp.add_argument("--quals-only", action="store_true")
     evp.add_argument("--skip-download", action="store_true")

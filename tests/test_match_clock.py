@@ -76,3 +76,56 @@ def test_live_score_cleaning_drops_misreads_and_keeps_steps():
     assert df["red"].tolist() == sorted(df["red"].tolist()) and 70 not in df["red"].tolist()
     assert df.loc[df["match_time_s"] >= 5, "red"].iloc[0] == 40 and df["red"].iloc[0] == 10
     assert df["blue"].iloc[-1] == 6 and df["blue"].is_monotonic_increasing
+
+
+def test_live_score_is_read_again_when_something_beside_the_clock_changes():
+    from frctrack.ingest.overlay_score import _same, _slots
+
+    image = np.zeros((60, 600, 3), np.uint8)
+    box = (260, 10, 340, 50)                              # the clock; scores sit within 1.5 widths of it
+    image[15:45, 200:230] = image[15:45, 370:400] = 255
+    before = _slots(image, box)
+    assert _same(_slots(image, box), before) and not _same(before, None)
+    elsewhere = image.copy()
+    elsewhere[15:45, 270:330] = 255                       # the clock itself ticks
+    elsewhere[15:45, 20:100] = 255                        # a team panel further out
+    assert _same(_slots(elsewhere, box), before)
+    for where in ((slice(25, 33), slice(210, 214)), (slice(15, 45), slice(405, 418))):   # a digit; one more digit
+        changed = image.copy()
+        changed[where] = 128
+        assert not _same(_slots(changed, box), before)
+
+
+class _Display:
+    """A clock reader that finds a time in a given box for each frame it is shown."""
+
+    def __init__(self, shown):
+        self.shown, self.calls, self._box = shown, 0, (1, 2, 3, 4)
+
+    def reset(self):
+        self._box = None
+
+    def read(self, image, rois):
+        value, box = self.shown[self.calls]
+        self.calls += 1
+        self._box = box
+        return value
+
+
+def test_live_score_looks_for_the_clock_during_the_match(monkeypatch):
+    from types import SimpleNamespace
+
+    from frctrack.ingest import overlay_score
+    from frctrack.ingest.match_clock import MatchClock
+
+    monkeypatch.setattr(overlay_score, "VideoReader",
+                        lambda *a, **k: SimpleNamespace(frame_at=lambda t: SimpleNamespace(image=np.zeros((720, 1280, 3)))))
+    clock = MatchClock(auto_start_s=10.0, teleop_start_s=33.0, auto_s=20, teleop_s=140)
+    good, stray = (600, 40, 680, 80), (560, 640, 720, 720)
+    # moments looked at: 15 s, 43 s, 78 s, 123 s; a wrong time somewhere else is passed over
+    timer = _Display([(15.0, good), (47.0, stray), (95.0, good), (50.0, good)])
+    assert overlay_score.find_clock(None, clock, timer, ()) and timer._box == good
+    nothing = _Display([(None, None)] * 6)
+    assert not overlay_score.find_clock(None, clock, nothing, ()) and nothing._box is None
+    hanging = _Display([(15.0, (597, 199, 646, 218)), (130.0, (597, 199, 646, 218))] * 3)     # a scoreboard in the arena
+    assert not overlay_score.find_clock(None, clock, hanging, ()) and hanging._box is None

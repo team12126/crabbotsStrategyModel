@@ -1,11 +1,12 @@
 """Live alliance scores from the broadcast overlay.
 
-The FMS overlay shows each alliance's score as large digits right beside the match clock. With the clock's
-box known (match_clock.TimerReader), a band around it is read with EasyOCR (digits only): on each side the
-nearest number at least ~70% of the clock's text height is that side's score (team numbers and piece
-counts are smaller or further out), and the side's alliance comes from the background colour around the
-digits. Reads are cleaned per alliance (a read must agree with the median of its neighbours; scores never
-decrease) and stored as change points.
+The FMS overlay shows each alliance's score as large digits right beside the match clock. With the clock
+found as it is shown during the match (match_clock.TimerReader), a band around it is read with EasyOCR (digits
+only): on each side the nearest number at least ~70% of the clock's text height is that side's score (team
+numbers and piece counts are smaller or further out), and the side's alliance comes from the background colour
+around the digits. Reading is slow, so while the places beside the clock look as they did at the last reading
+it is not repeated (for up to 2 s). Reads are cleaned per alliance (a read must agree with the median of its
+neighbours; scores never decrease) and stored as change points.
 """
 from __future__ import annotations
 
@@ -60,6 +61,50 @@ def read_frame(timer: TimerReader, image: np.ndarray) -> dict[str, int]:
     return out
 
 
+def _slots(image: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+    """The places beside the clock where the two scores are shown."""
+    x1, y1, x2, y2 = box
+    reach = int(1.5 * (x2 - x1))
+    return np.hstack([image[y1:y2, max(0, x1 - reach):x1], image[y1:y2, x2:x2 + reach]])
+
+
+def _same(slots: np.ndarray, before: np.ndarray | None) -> bool:
+    return before is not None and slots.shape == before.shape and \
+        int((cv2.absdiff(slots, before).max(axis=2) > 60).sum()) < 8
+
+
+def _on_the_stream(box, height: int) -> bool:
+    """Whether a clock at `box` can be the stream's own: large, and in the top or bottom fifth of the picture.
+    A scoreboard hanging in the arena is smaller and sits in the middle (some streams show no counter of their
+    own, and the arena's is not to be read)."""
+    middle = (box[1] + box[3]) / 2
+    return box[3] - box[1] >= 0.035 * height and (middle < 0.2 * height or middle > 0.8 * height)
+
+
+def find_clock(video: Path, clock: MatchClock, timer: TimerReader, rois) -> bool:
+    """Put the timer's box on the stream's clock as it is shown during the match. The box left from reading the match
+    clock can be on something that once looked like a time, after the overlay had gone."""
+    frames = VideoReader(video, 1.0)
+    boxes = []
+    for t in (clock.auto_start_s + 5, clock.teleop_start_s + 10, clock.teleop_start_s + 45,
+              clock.teleop_start_s + 90, clock.auto_start_s + 12, clock.teleop_start_s + 120):
+        timer.reset()
+        try:
+            image = frames.frame_at(t).image
+            shown = timer.read(image, rois)
+        except IOError:
+            continue
+        left = clock.auto_s - (t - clock.auto_start_s) if t < clock.teleop_start_s else clock.end_s - t
+        if shown is not None and abs(shown - left) <= 3 and _on_the_stream(timer._box, image.shape[0]):
+            boxes.append(timer._box)
+        if len(boxes) == 3:
+            break
+    timer.reset()
+    if boxes:
+        timer._box = tuple(int(v) for v in np.median(boxes, axis=0))
+    return bool(boxes)
+
+
 def clean(reads: pd.DataFrame, window: int = 5, tol: int = 3) -> pd.DataFrame:
     """Per alliance: drop reads off their rolling median by more than `tol`, enforce non-decreasing,
     keep change points. In: video_t_s, match_time_s, alliance, score; out: match_time_s, red, blue."""
@@ -82,14 +127,20 @@ def clean(reads: pd.DataFrame, window: int = 5, tol: int = 3) -> pd.DataFrame:
 
 
 def read_scores(video: Path, clock: MatchClock, timer: TimerReader, rois, every_s: float = 0.5) -> pd.DataFrame:
-    """Scores over the match: a pass over [match start - 1 s, end + 3 s] at 1/every_s reads per second."""
-    rows = []
+    """Scores over the match: a pass over [match start - 1 s, end + 3 s] at 1/every_s reads per second.
+    Empty if the stream shows no clock and counter of its own."""
+    if not find_clock(video, clock, timer, rois):
+        return clean(pd.DataFrame(columns=["video_t_s", "match_time_s", "alliance", "score"]))
+    rows, read_from, scores, kept = [], None, {}, 0
     vr = VideoReader(video, process_fps=1.0 / every_s, t_from=max(0.0, clock.auto_start_s - 1.0))
     for f in vr:
         if f.t_s > clock.end_s + 3.0:
             break
-        if timer._box is None and timer.read(f.image, rois) is None:
-            continue
-        for a, v in read_frame(timer, f.image).items():
+        slots = _slots(f.image, timer._box)
+        if kept >= 3 or not _same(slots, read_from):
+            scores, read_from, kept = read_frame(timer, f.image), slots, 0
+        else:
+            kept += 1
+        for a, v in scores.items():
             rows.append({"video_t_s": f.t_s, "match_time_s": round(clock.match_time(f.t_s), 2), "alliance": a, "score": v})
     return clean(pd.DataFrame(rows, columns=["video_t_s", "match_time_s", "alliance", "score"]))
