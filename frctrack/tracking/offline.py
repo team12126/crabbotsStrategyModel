@@ -197,7 +197,10 @@ def plan_match(seen: dict[str, list[list[Obs]]], times: list[float], fps: float,
     worth doubting (a long gap or a large step), where smoothing restarts and the team is decided afresh."""
     plan: list[dict[int, tuple[Obs, bool]]] = [{} for _ in times]
     for a, alliance in enumerate(ALLIANCES):
-        chains = best_paths(make_pieces(seen[alliance], p), times[0], times[-1], 1.0 / fps, p)
+        sure = seen[alliance]
+        if p.plan_conf > p.min_conf:
+            sure = [[o for o in obs if o.det.conf >= p.plan_conf] for obs in sure]
+        chains = best_paths(make_pieces(sure, p), times[0], times[-1], 1.0 / fps, p)
         for k, chain in enumerate(chains):
             prev: Obs | None = None
             for q in chain:
@@ -207,7 +210,47 @@ def plan_match(seen: dict[str, list[list[Obs]]], times: list[float], fps: float,
                     plan[o.r][3 * a + k] = (o, broke)
                     broke = False
                 prev = q.obs[-1]
+        if p.plan_conf > p.min_conf:
+            follow_faint(plan, range(3 * a, 3 * a + 3), seen[alliance], times, p)
     return plan
+
+
+def follow_faint(plan: list[dict[int, tuple[Obs, bool]]], slots, seen: list[list[Obs]], times: list[float],
+                 p: OfflineConfig) -> None:
+    """Weak detections do not choose the paths; they only carry a chosen path on. From each end of a stretch of
+    sure detections, forwards and then backwards, take the weak detection that continues it, for as long as there
+    is one at least every `faint_gap_s`."""
+    faint, used = [], []
+    for r, obs in enumerate(seen):
+        mine = [plan[r][s][0] for s in slots if s in plan[r]]
+        used.append({id(o) for o in mine})
+        faint.append([o for o in distinct(obs, p) if o.det.conf < p.plan_conf
+                      and all(_box_overlap(o.det.xyxy, m.det.xyxy)[0] <= p.dup_iou for m in mine)])
+    anchors = [{s: plan[r][s] for s in slots if s in plan[r]} for r in range(len(plan))]
+    for order in (range(len(plan)), range(len(plan) - 1, -1, -1)):
+        backwards = order.step < 0
+        last: dict[int, tuple[Obs, int]] = {}                  # slot -> (where it was last, in which frame)
+        for r in order:
+            for s, (o, _) in anchors[r].items():
+                last[s] = (o, r)
+            free = [o for o in faint[r] if id(o) not in used[r]]
+            want = [s for s in last if s not in plan[r] and abs(times[r] - last[s][0].t) <= p.faint_gap_s]
+            if not free or not want:
+                continue
+            d = np.array([[np.linalg.norm(o.z - last[s][0].z) for o in free] for s in want])
+            gate = np.minimum([p.piece_gate_m + p.piece_speed * abs(times[r] - last[s][0].t) for s in want], 1.5)
+            ok = d <= gate[:, None]
+            for i, j in zip(*linear_sum_assignment(np.where(ok, d, 1e6))):
+                if not ok[i, j]:
+                    continue
+                s, o, broke = want[i], free[j], False
+                if backwards:                                  # a break belongs to the first detection after it
+                    was, at = last[s]
+                    broke = plan[at][s][1]
+                    plan[at][s] = (was, False)
+                plan[r][s] = (o, broke)
+                used[r].add(id(o))
+                last[s] = (o, r)
 
 
 class PlannedTracker(Tracker):

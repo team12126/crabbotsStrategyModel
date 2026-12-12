@@ -47,6 +47,22 @@ def pictures_of(tracklets, rows: np.ndarray, tids: np.ndarray, per_stretch: int)
     return out
 
 
+def views(members: np.ndarray, rows: np.ndarray, tid: int, pos: np.ndarray | None, cfg: IdentityConfig) -> float:
+    """How many of a stretch's pictures count. Pictures taken while the robot stays in one place are one view of
+    it repeated (and, where another robot overlaps it, one mistake repeated), so each place counts at most
+    `appearance_repeat` times."""
+    if pos is None or not cfg.appearance_repeat:
+        return len(members)
+    total, anchor, here = 0, None, 0
+    for i in members:
+        p = pos[rows[i], tid]
+        if anchor is None or np.linalg.norm(p - anchor) > cfg.repeat_distance_m:
+            total += min(here, cfg.appearance_repeat)
+            anchor, here = p, 0
+        here += 1
+    return total + min(here, cfg.appearance_repeat)
+
+
 def _by_elimination(tracklets, per, firm: dict[int, int], n_frames: int) -> dict[int, int]:
     """Stretches that must be the third robot: both partners are firmly read for (nearly) all of them."""
     shown = np.full((n_frames, 6), -1)
@@ -68,14 +84,19 @@ def _by_elimination(tracklets, per, firm: dict[int, int], n_frames: int) -> dict
 
 
 def stretch_scores(tracklets, vectors: np.ndarray, rows: np.ndarray, tids: np.ndarray, n_frames: int,
-                   cfg: IdentityConfig) -> list[tuple[int, np.ndarray] | None]:
-    """Per stretch, (number of pictures, classifier outputs over its alliance's three teams, NaN for a team
+                   cfg: IdentityConfig, pos: np.ndarray | None = None,
+                   agreement: dict | None = None) -> list[tuple[float, np.ndarray] | None]:
+    """Per stretch, (pictures that count, classifier outputs over its alliance's three teams, NaN for a team
     without examples), or None when it has no pictures or there is nothing to compare with. Needs the
-    stretches already assigned from their reads."""
+    stretches already assigned from their reads.
+
+    Appearance is checked against the reads as it goes: `agreement` receives, per alliance, the share of firmly read
+    pictures on which it names the robot the bumpers plainly say (each stretch judged without its own pictures).
+    A low share means it cannot tell that alliance's robots apart (see `tracklets.hide_unsure`)."""
     per = pictures_of(tracklets, rows, tids, cfg.appearance_per_stretch)
     firm = {k: t.team_idx for k, t in enumerate(tracklets) if t.team_idx is not None and t.locked and t.n_reads}
     known = {**_by_elimination(tracklets, per, firm, n_frames), **firm}
-    out: list[tuple[int, np.ndarray] | None] = [None] * len(tracklets)
+    out: list[tuple[float, np.ndarray] | None] = [None] * len(tracklets)
     for alliance in ("red", "blue"):
         ks = [k for k, t in enumerate(tracklets) if t.alliance == alliance]
         examples = {k: known[k] for k in ks if k in known and len(per[k])}
@@ -90,6 +111,7 @@ def stretch_scores(tracklets, vectors: np.ndarray, rows: np.ndarray, tids: np.nd
             return (classifier(X[have[y]], y[have[y]], cfg.appearance_ridge), have) if have.sum() >= 2 else (None, None)
 
         everything = fit(None)
+        agreed = checked = 0
         for k in ks:
             if not len(per[k]):
                 continue
@@ -98,7 +120,12 @@ def stretch_scores(tracklets, vectors: np.ndarray, rows: np.ndarray, tids: np.nd
                 continue
             q = vectors[per[k]].astype(np.float64).sum(axis=0)
             s = np.r_[q / max(np.linalg.norm(q), 1e-9), 1.0] @ W
-            out[k] = (len(per[k]), np.where(have, s, np.nan))
+            out[k] = (views(per[k], rows, tracklets[k].tid, pos, cfg), np.where(have, s, np.nan))
+            if k in firm and have[firm[k]]:
+                checked += len(per[k])
+                agreed += len(per[k]) * int(np.argmax(np.where(have, s, -np.inf)) == firm[k])
+        if agreement is not None and checked:
+            agreement[alliance] = agreed / checked
     return out
 
 

@@ -146,3 +146,29 @@ def test_a_held_position_carries_no_team():
     assert bare["team"].notna().tolist() == seen.tolist()
     assert (bare.loc[~seen, "identity_confidence"] == 0).all() and not bare.loc[~seen, "is_locked"].any()
     assert bare["x_m"].equals(kept["x_m"])                            # positions are as before
+
+
+def test_pictures_taken_in_one_place_count_as_few_views():
+    rows, tids = np.arange(0, 120, 10), np.zeros(12, int)
+    members = np.arange(12)
+    still = np.zeros((120, 6, 2))
+    moving = still.copy()
+    moving[:, 0, 0] = np.arange(120) * 0.1                            # a new place every picture
+    cfg = replace(CFG, appearance_repeat=2, repeat_distance_m=0.5)
+    assert looks.views(members, rows, tids[0], still, cfg) == 2
+    assert looks.views(members, rows, tids[0], moving, cfg) == 12
+    assert looks.views(members, rows, tids[0], still, replace(cfg, appearance_repeat=0)) == 12
+
+
+def test_a_still_robot_keeps_the_name_it_was_read_as():
+    # Track 0 does not move and is read as team 0 a few times, weakly; in its pictures another robot overlaps it, so
+    # it looks like team 1. Counted twelve times that would outweigh the reads; counted twice it does not.
+    weak = np.array([0.8, 0.19, 0.01])
+    reads = [(r, 0, weak, 1.0) for r in range(0, 120, 8)] + _reads(1, range(120), 1) + _reads(2, range(120), 2)
+    log = _log(reads=reads, look=_pictures(lambda r, tid: 1 if tid == 0 else tid))
+    log.born[:, 1] = np.arange(120) >= 60                              # track 1 (the real team 1) appears later
+    log.matched[:] = log.born
+    many = tracklets.solve_identities(log, replace(CFG, appearance_repeat=0, appearance_weight=2.0), fps=20.0)[0]
+    few = tracklets.solve_identities(log, replace(CFG, appearance_repeat=1, appearance_weight=2.0), fps=20.0)[0]
+    first = lambda ts: next(t for t in ts if t.tid == 0)
+    assert first(few).evidence[0] - first(few).evidence[1] > first(many).evidence[0] - first(many).evidence[1]
