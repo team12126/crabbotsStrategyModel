@@ -379,14 +379,87 @@ def build_seed(root: Path, data: Path, out: Path) -> None:
     say(f"seed: {len(plan)} files ({changed} copied), {size / 1e9:.2f} GB")
 
 
-def compile_launcher(root: Path, out: Path) -> None:
+WEBVIEW2_VERSION = "1.0.4370.26"        # the Microsoft.Web.WebView2 SDK (NuGet): the window of the app is an embedded Edge
+
+
+def webview2_sdk(cache: Path) -> Path:
+    """The unpacked Microsoft.Web.WebView2 NuGet package (downloaded once into the cache)."""
+    folder = cache / f"webview2-{WEBVIEW2_VERSION}"
+    if (folder / "lib" / "net462" / "Microsoft.Web.WebView2.Core.dll").is_file():
+        return folder
+    nupkg = cache / f"microsoft.web.webview2.{WEBVIEW2_VERSION}.nupkg"
+    if not nupkg.is_file():
+        say(f"downloading the WebView2 SDK {WEBVIEW2_VERSION}")
+        cache.mkdir(parents=True, exist_ok=True)
+        url = (f"https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/{WEBVIEW2_VERSION}/"
+               f"microsoft.web.webview2.{WEBVIEW2_VERSION}.nupkg")
+        with urllib.request.urlopen(url, timeout=180) as r, open(nupkg.with_suffix(".part"), "wb") as f:
+            shutil.copyfileobj(r, f)
+        nupkg.with_suffix(".part").replace(nupkg)
+    with zipfile.ZipFile(nupkg) as z:
+        z.extractall(folder)
+    return folder
+
+
+# The engine that draws the window travels inside the program (Microsoft's "fixed version" package of the WebView2
+# Runtime), so nothing has to be installed on the computer: no Edge, no runtime download. The addresses are on
+# https://developer.microsoft.com/microsoft-edge/webview2/ (Fixed Version, x64).
+WEBVIEW2_RUNTIME = "159.0.4402.55"
+WEBVIEW2_CAB = ("https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/"
+                "23187849-6448-4ddb-a795-f73e2e5381e5/Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64.cab")
+WEBVIEW2_CAB_SHA256 = "959cd7b6a485455e48c4434c8a91d41d35d2f46412ab4c9a75def82320be3fe4"
+
+
+def webview2_runtime(cache: Path, out: Path) -> None:
+    """The fixed-version WebView2 Runtime, copied to <program folder>\\webview2 (Crabbots Scout.exe starts it from there)."""
+    name = f"Microsoft.WebView2.FixedVersionRuntime.{WEBVIEW2_RUNTIME}.x64"
+    folder = cache / f"webview2-runtime-{WEBVIEW2_RUNTIME}"
+    ready = folder / name / "msedgewebview2.exe"
+    if not ready.is_file():
+        cab = cache / f"{name}.cab"
+        cache.mkdir(parents=True, exist_ok=True)
+        if not cab.is_file():
+            say(f"downloading the WebView2 Runtime {WEBVIEW2_RUNTIME} (about 200 MB)")
+            with urllib.request.urlopen(WEBVIEW2_CAB, timeout=300) as r, open(cab.with_suffix(".part"), "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+            cab.with_suffix(".part").replace(cab)
+        digest = sha256(cab)
+        say(f"WebView2 Runtime package sha256 {digest}")
+        if WEBVIEW2_CAB_SHA256 and digest != WEBVIEW2_CAB_SHA256:
+            cab.unlink()
+            raise SystemExit("the WebView2 Runtime download is not the one this build expects (sha256 differs)")
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        r = subprocess.run(["expand.exe", f"-F:*", str(cab), str(folder)], capture_output=True, text=True)
+        if r.returncode != 0 or not ready.is_file():
+            raise SystemExit("the WebView2 Runtime package did not unpack:\n" + r.stdout + r.stderr)
+    robocopy(folder / name, out / "webview2")
+    say(f"window engine: WebView2 Runtime {WEBVIEW2_RUNTIME} in {out / 'webview2'}")
+
+
+def compile_launcher(root: Path, out: Path, cache: Path) -> None:
+    sdk = webview2_sdk(cache)
+    lib = sdk / "lib" / "net462"
+    loader = sdk / "runtimes" / "win-x64" / "native" / "WebView2Loader.dll"
+    # next to the launcher, where .NET finds the managed files; the native loader where the WebView2 library looks for it
+    for name in ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"):
+        sync_file(lib / name, out / name)
+    for target in (out / "WebView2Loader.dll", out / "x64" / "WebView2Loader.dll",
+                   out / "runtimes" / "win-x64" / "native" / "WebView2Loader.dll"):
+        sync_file(loader, target)
+    for name, label in (("LICENSE.txt", "WebView2-LICENSE.txt"), ("NOTICE.txt", "WebView2-NOTICE.txt")):
+        if (sdk / name).is_file():
+            sync_file(sdk / name, out / label)
     exe = out / "Crabbots Scout.exe"
-    cmd = [str(CSC), "/nologo", "/target:winexe", "/optimize+", f"/win32icon:{root / 'app' / 'icon.ico'}",
-           "/r:System.Windows.Forms.dll", "/r:System.Web.Extensions.dll", f"/out:{exe}", str(root / "packaging" / "launcher.cs")]
+    cmd = [str(CSC), "/nologo", "/target:winexe", "/platform:x64", "/optimize+", f"/win32icon:{root / 'app' / 'icon.ico'}",
+           f"/win32manifest:{root / 'packaging' / 'launcher.manifest'}",
+           "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll",
+           f"/r:{lib / 'Microsoft.Web.WebView2.Core.dll'}", f"/r:{lib / 'Microsoft.Web.WebView2.WinForms.dll'}",
+           f"/out:{exe}", str(root / "packaging" / "launcher.cs")]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not exe.is_file():
         raise SystemExit("the launcher did not compile:\n" + r.stdout + r.stderr)
-    say(f"launcher: {exe} ({exe.stat().st_size // 1024} KB)")
+    say(f"launcher: {exe} ({exe.stat().st_size // 1024} KB), WebView2 SDK {WEBVIEW2_VERSION}")
 
 
 def readme(root: Path, out: Path, dist: Path, version: str) -> None:
@@ -526,7 +599,8 @@ def main() -> None:
     copy_project(root, out)
     copy_tools(out)
     build_seed(root, a.data, out)
-    compile_launcher(root, out)
+    compile_launcher(root, out, dist / "_cache")
+    webview2_runtime(dist / "_cache", out)
     readme(root, out, dist, version)
 
     bad = forbidden(out) + season_leaks(out)

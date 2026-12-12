@@ -26,6 +26,13 @@ Machine learning libraries
   LightGBM: MIT. scikit-learn, scikit-image, SciPy, NumPy, pandas, pyarrow (Apache-2.0), OpenCV (Apache-2.0),
   Shapely (BSD-3-Clause), matplotlib, pupil-apriltags (BSD-2-Clause): their own permissive licences.
 
+The program's window
+  The window is drawn by a copy of Microsoft's WebView2 Runtime (a "fixed version" package from Microsoft, folder
+  webview2\), which is built on Chromium. It is used and passed on under Microsoft's licence terms for the WebView2
+  Runtime; Chromium and the components in it keep their own open-source licences (see the files in webview2\).
+  The SDK files next to "Crabbots Scout.exe" (Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll,
+  WebView2Loader.dll): Microsoft's BSD-style licence, see WebView2-LICENSE.txt and WebView2-NOTICE.txt.
+
 Python
   The Python 3.11 embeddable distribution: Python Software Foundation License, https://www.python.org/ .
   The Microsoft Visual C++ runtime libraries (vcruntime140*.dll, msvcp140*.dll, concrt140.dll, vcomp140.dll) in

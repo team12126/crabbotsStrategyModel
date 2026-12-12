@@ -177,6 +177,41 @@ def cmd_add_video(args) -> None:
     note.write_text(str(args.video.resolve()), encoding="utf-8")
 
 
+def cmd_read_teams(args) -> None:
+    """The six teams of an uploaded video, read from the scoreboard of the broadcast, into its record."""
+    from frctrack.harvest.download import kept_video
+    from frctrack.harvest.manifest import Manifest
+    from frctrack.identity.schedule import own_record, set_own_teams
+    from frctrack.ingest.match_clock import TimerReader
+    from frctrack.ingest.overlay_teams import read_teams
+    from frctrack.run import match_clock
+
+    cfg = _setup(args)
+    record = own_record(cfg.data, args.match)
+    if record is None:
+        raise SystemExit(f"{args.match} is not an uploaded video")
+    if len(record.get("red") or []) == 3 and len(record.get("blue") or []) == 3 and not args.force:
+        print(f"{args.match}: the teams are given: {record['red']} vs {record['blue']}")
+        return
+    video = kept_video(cfg.data, args.match)
+    if video is None:
+        raise SystemExit(f"video not found for {args.match}")
+    season = _seasons(args)[int(args.match[:4])]
+    timer = TimerReader(cfg.data / ".cache" / "easyocr")
+    clock = match_clock(cfg, season, video, args.match_start_s, timer)
+    known: set[int] = set()
+    try:
+        for r in Manifest(cfg.manifest_path).query("SELECT red_teams, blue_teams FROM matches WHERE red_teams IS NOT NULL"):
+            known.update(json.loads(r["red_teams"]) + json.loads(r["blue_teams"]))
+    except Exception:  # noqa: BLE001  (no list of teams: every number is possible)
+        known = set()
+    found = read_teams(video, clock, timer, season.overlay_timer_rois, known or None) if season.overlay_timer_rois else None
+    if found is None:
+        raise SystemExit("cannot read the team numbers from the scoreboard")      # never a guess: the numbers are the point
+    set_own_teams(cfg.data, args.match, found["red"], found["blue"], "scoreboard")
+    print(f"{args.match}: teams from the scoreboard: red {found['red']} blue {found['blue']}")
+
+
 def cmd_keep(args) -> None:
     """Download full videos (kept) for N qualification matches from distinct events; with
     --heldout they are appended to data/splits/heldout.yaml and never used for training."""
@@ -797,7 +832,7 @@ def cmd_run(args) -> None:
     year = int(args.match[:4])
     season = _seasons(args)[year]
     field = _field(args, year) if season.field else None
-    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _tba(cfg))
+    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _tba(cfg), cfg.data)
     meta = run_match(cfg, season, field, schedule, Path(video), runs / args.match,
                      args.match_start_s, render=not args.no_render, save_crops=args.save_crops,
                      detector_name=args.detector)
@@ -1322,6 +1357,12 @@ def main(argv: list[str] | None = None) -> None:
     av.add_argument("--match", required=True)
     av.add_argument("--video", type=Path, required=True)
     av.set_defaults(func=cmd_add_video)
+
+    rt = sub.add_parser("read-teams", help="read the six teams of an uploaded video from the scoreboard of the broadcast")
+    rt.add_argument("--match", required=True)
+    rt.add_argument("--match-start-s", type=float, default=None)
+    rt.add_argument("--force", action="store_true", help="read them even when the teams were given")
+    rt.set_defaults(func=cmd_read_teams)
 
     ns = sub.add_parser("new-season", help="add a game: its field file from the WPILib AprilTag layout, and its season entry")
     ns.add_argument("--year", type=int, required=True)

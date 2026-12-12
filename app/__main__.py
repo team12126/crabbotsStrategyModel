@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 TITLE = "Crabbots Scout"
@@ -53,8 +54,12 @@ def _window(url: str, jobs, profile: Path) -> None:
                              "(Edge comes with Windows 10 and 11), or run `python -m app --no-window` and open the "
                              "address it prints in any browser.")
         while True:
+            started = time.monotonic()
             subprocess.run([browser, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1440,900",
                             "--no-first-run", "--no-default-browser-check"], check=False)     # until the window closes
+            if time.monotonic() - started < 10:    # the browser handed the window to another process and returned at once
+                print(f"{TITLE} is running at {url} (Ctrl+C to stop)", flush=True)
+                threading.Event().wait()           # keep serving: stopping now would leave that window without a program
             if not jobs.busy() or not _ask("A match is still being processed.\n\nYes: open the window again and "
                                            "keep going.\nNo: close the app and stop processing."):
                 return

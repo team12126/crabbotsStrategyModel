@@ -14,7 +14,8 @@ WHAT YOU NEED
   - An NVIDIA graphics card with a current driver (version 570 or newer) for normal speed: a match takes 12 to 20 minutes when the card is free (longer if other programs use it).
     Without one the program still runs on the processor, but many times slower (hours per match).
   - About 8 GB for the program, 2 GB for the models and 1 GB for each match you process.
-  - Microsoft Edge (comes with Windows) or Google Chrome: the program's window is one of them without tabs.
+  - Nothing else: the program brings everything it needs, including the engine that draws its window. It does not use
+    or need Microsoft Edge, Chrome or an internet connection.
   - Internet is not needed to install or to process your own videos. It is only used to download a match from YouTube
     or to look a match up on The Blue Alliance (an optional key, set in Settings).
 
@@ -34,7 +35,9 @@ INSTALL
 
 USE
   Start "Crabbots Scout" from the Start menu or the desktop. The Home page tells you what to do first.
-  "Choose matches" lists the matches of the supported seasons; to use your own video press "Use my own video".
+  "Upload video" is the main way in: drop any FRC match video on the window, choose the year, give it a name and press
+  Process. The six team numbers are read from the scoreboard in the video; if it has none, you type them.
+  "Match directory" lists the matches of the supported seasons, for matches you want by event and number.
   The Guide page explains every screen.
 
 
@@ -46,5 +49,6 @@ FILES
   Crabbots Scout.exe       starts the program
   python\                  the program's own Python and libraries (nothing is installed into Windows)
   tools\                   ffmpeg and deno
+  webview2\                the engine that draws the program's window (Microsoft WebView2 Runtime, fixed version)
   seed\                    the models, copied to your data folder once
   LICENSES-THIRD-PARTY.txt the licences of the parts this program is built from

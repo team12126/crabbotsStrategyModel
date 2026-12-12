@@ -1,6 +1,7 @@
 # Crabbots Scout
 
-A Windows desktop app around the tracker: choose matches or give it your own videos, process them, look at the results.
+A Windows desktop app around the tracker: drop in any FRC match video (choose the year, give it a name), or pick matches of the
+supported seasons from the event lists; process them and look at the results.
 It runs on the user's own computer; nothing is uploaded.
 
 ## Install (Windows 10 / 11, 64-bit)
@@ -12,7 +13,7 @@ Without the installer: unzip `CrabbotsScout-<version>-portable.zip` and start `C
 `data\` next to it. The package carries no videos, runs or example matches: users bring their own videos.
 
 Needs an NVIDIA graphics card (driver 570 or newer) for normal speed; without one it runs on the processor, many times
-slower. Microsoft Edge (part of Windows) or Chrome shows the window. Details: `packaging/README-WINDOWS.txt`.
+slower. The window is the program's own; the engine that draws it travels inside the program, so nothing else is needed. Details: `packaging/README-WINDOWS.txt`.
 
 ## Start it from a checkout
 
@@ -20,7 +21,9 @@ Double-click **Crabbots Scout** on the PC's desktop, or from the repository root
 
     .venv\Scripts\python.exe -m app
 
-It opens in a Chrome or Edge window without tabs or an address bar. If `pywebview` is installed (`pip install pywebview`) it uses a native window instead.
+From a checkout it opens in a Chrome or Edge window without tabs or an address bar (or a native window if `pywebview` is
+installed). The installed program does neither: `Crabbots Scout.exe` (packaging/launcher.cs) starts the program with
+`--no-window` and shows it in a window of its own, with an embedded WebView2 control and its own copy of the engine (`webview2\`).
 `python -m app --no-window --port 8770` only serves it. Without a console (a shortcut), everything it prints goes to
 `<data>\app\app.log`.
 
@@ -29,7 +32,8 @@ It opens in a Chrome or Edge window without tabs or an address bar. If `pywebvie
 | Page | What it is for |
 |---|---|
 | Home | Counts, what to do next, the events and their progress, what needs attention, recent results, the checklist of components |
-| Choose matches | Pick a season and event, tick matches, process them; or give a match your own video file |
+| Upload video | The main way in: drop any FRC match video on the window (or browse for it), choose the year, name it. The six team numbers are read from the scoreboard on the video; if it has none, type them (and when the match starts). The app sets up the camera for that video itself |
+| Match directory | Pick a season and event, tick matches, process them (a match's video is downloaded, or give it your own file) |
 | Queue | Progress, time left, cancel, log |
 | Results | Per match: annotated video, 3D replay on the real field model, heatmap and paths (whole match or one hub shift), the score as the stream's counter showed it, a camera check, a table per robot, "Fix numbers" for swapped team numbers, the output folder |
 | Teams | One team over all its processed matches: where it spends time, repeated drives, autonomous routines, favourite spots |

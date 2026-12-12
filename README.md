@@ -54,7 +54,7 @@ Alliance API key (`TBA_API_KEY`) is needed for matches that are not already in t
 
 ## Use it
 
-The Windows app (choose matches or give your own videos, process them, look at the results) comes as one installer file
+The Windows app (drop in any match video and name it, or pick matches from the event lists; process them, look at the results) comes as one installer file
 (and a portable zip), built by `packaging/build_windows.py` (see [packaging/README-WINDOWS.txt](packaging/README-WINDOWS.txt)).
 It carries the models and the field models for 2025 and 2026 and no videos. From a checkout:
 

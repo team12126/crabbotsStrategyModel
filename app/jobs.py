@@ -12,11 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app import settings
-from app.library import Library, label_of
+from app.library import Library
 from frctrack.harvest.download import kept_video
 
 # What each step usually takes on an RTX 5080, seconds: for the progress bar and the time left.
-TYPICAL_S = {"download": 60, "add": 60, "camera": 90, "track": 480, "thorough": 820, "video": 150}
+TYPICAL_S = {"download": 60, "add": 60, "teams": 40, "camera": 90, "track": 480, "thorough": 820, "video": 150}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -44,6 +44,9 @@ def failure_reason(log: str, kind: str) -> str:
     if "cannot read the match clock" in log:
         return ("The match clock could not be read from this video. If it has no scoreboard, use your file again "
                 "and enter when the match starts.")
+    if "cannot read the team numbers" in log:
+        return ("The team numbers could not be read from this video's scoreboard. Add the video again and type the six "
+                "teams under \"Team numbers\".")
     if "no steady view of the field" in log:
         return ("This video has no steady view of the whole field: the broadcast moves or switches cameras, "
                 "so robots cannot be tracked from it.")
@@ -96,7 +99,9 @@ class Jobs:
             if any(j.match == match and j.state in ("waiting", "running") for j in self.items):
                 return []
             job = Job(next(self._ids), match, thorough, video, source=source, start_s=start_s)
-            job.plan = ["add", "camera", "thorough" if thorough else "track"] + (["video"] if video else [])
+            rec = self.lib.own(match) or {}
+            given = len(rec.get("red") or []) == 3 and len(rec.get("blue") or []) == 3
+            job.plan = ["add"] + ([] if given else ["teams"]) + ["camera", "thorough" if thorough else "track"] + (["video"] if video else [])
             self.items.append(job)
             self._wake.notify_all()
         return [job.id]
@@ -129,7 +134,7 @@ class Jobs:
                 left = ahead
             elif j.state == "done":
                 progress = 1.0
-            out.append({"id": j.id, "match": j.match, "label": label_of(j.match), "event": j.match.split("_")[0],
+            out.append({"id": j.id, "match": j.match, "label": self.lib.label(j.match), "event": j.match.split("_")[0],
                         "state": j.state, "step": j.step, "error": j.error, "progress": round(progress, 3),
                         "left_s": int(left), "thorough": j.thorough, "video": j.video, "video_only": j.video_only,
                         "took_s": int(j.ended - j.started) if j.ended and j.started else 0})
@@ -172,6 +177,9 @@ class Jobs:
             return [("Downloading the video", ["keep", "--matches", job.match])]
         if kind == "add":
             return [("Reading your video", ["add-video", "--match", job.match, "--video", job.source])]
+        if kind == "teams":
+            start = [] if job.start_s is None else ["--match-start-s", f"{job.start_s:g}"]
+            return [("Reading the team numbers", ["read-teams", "--match", job.match, *start])]
         if kind == "camera":
             at = "60" if job.start_s is None else f"{job.start_s + 53:.0f}"      # a moment well into the match
             return [("Setting up the camera", ["calibrate", "--match", job.match, "--t", at, "--keypoints", self.lib.cfg.calibration.keypoints]),

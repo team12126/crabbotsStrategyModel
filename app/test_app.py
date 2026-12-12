@@ -323,3 +323,99 @@ def test_the_logo_file_becomes_the_sidebar_logo_the_crab_and_the_icon(tmp_path):
     assert Image.open(tmp_path / "icon.ico").size[0] >= 16
     make_icon.from_drawing(assets, tmp_path / "icon.ico")
     assert not (assets / "brand.png").exists() and (assets / "mark.svg").read_text().startswith("<svg")
+
+
+# ---- a video the user uploads: any video, a name they give, teams only if they know them -------------------------------
+def test_an_upload_is_its_own_event_under_the_name_the_user_gave(tmp_path):
+    lib = _library(tmp_path)
+    key = lib.new_upload(2026, "  Practice   match 3 ", [], [])
+    assert MATCH_KEY.fullmatch(key) and key.startswith("2026u") and key != lib.new_upload(2026, "x", [], [])
+    assert lib.own(key)["name"] == "Practice match 3" and lib.label(key) == "Practice match 3"
+    assert lib.label("2026test_qm1") == "Qual 1"               # a match of the directory keeps its usual label
+    for name, year, red, blue in (("", 2026, [], []), ("x" * 81, 2026, [], []), ("a", 1999, [], []),
+                                  ("a", 2026, [1, 2, 3], []), ("a", 2026, [1, 2, 3], [3, 4, 5]),
+                                  ("a", 2026, [1, 2, 3], [4, 5, 100000])):
+        with pytest.raises(ValueError):
+            lib.new_upload(year, name, red, blue)
+
+
+def test_an_upload_has_the_teams_that_were_typed_and_none_is_made_up_for_one_without(tmp_path):
+    import pytest
+
+    from frctrack.identity.schedule import get_schedule
+
+    lib = _library(tmp_path)
+    bare = lib.new_upload(2026, "Practice 3", [], [])
+    named = lib.new_upload(2026, "Houston Qual 12", [254, 1114, 118], [971, 148, 1678])
+    s = get_schedule(named, None, None, tmp_path)
+    assert (s.red, s.blue) == ((254, 1114, 118), (971, 148, 1678))
+    with pytest.raises(KeyError):              # its teams are read from the scoreboard first; never guessed
+        get_schedule(bare, None, None, tmp_path)
+    assert lib.label(bare) == "Practice 3" and lib.own(bare)["name"] == "Practice 3"
+
+
+def test_the_upload_endpoint_takes_a_file_a_year_and_a_name(tmp_path):
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from app.server import make_server
+
+    class Jobs:
+        added = []
+
+        def add_own(self, key, source, start, thorough, video):
+            self.added.append((key, source, start, thorough, video))
+            return [7]
+
+    lib = _library(tmp_path)
+    jobs = Jobs()
+    server = make_server(lib, jobs=jobs, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    video = tmp_path / "stream.mp4"
+    video.write_bytes(b"x")
+
+    def post(body):
+        req = urllib.request.Request(base + "/api/upload", json.dumps(body).encode(), {"X-Scout": "1", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        status, out = post({"year": 2026, "name": "Practice 3", "path": str(video), "start": "1:05", "red": ["", "", ""],
+                            "blue": ["", "", ""], "thorough": True, "video": False})
+        assert status == 200 and out["added"] == [7] and MATCH_KEY.fullmatch(out["key"])
+        assert jobs.added == [(out["key"], str(video), 65.0, True, False)]
+        status, out = post({"year": 2026, "name": "With teams", "path": str(video), "red": ["254", "1114", "118"],
+                            "blue": ["971", "148", "1678"]})
+        assert status == 200 and lib.own(out["key"])["red"] == [254, 1114, 118]
+        for bad in ({"year": 2026, "name": "", "path": str(video)}, {"year": 2026, "name": "x", "path": str(tmp_path / "no.mp4")},
+                    {"year": 2026, "name": "x", "path": str(video), "red": ["1", "2", "3"], "blue": ["", "", ""]},
+                    {"year": 2026, "name": "x", "path": str(video), "red": ["a", "2", "3"], "blue": ["4", "5", "6"]}):
+            assert post(bad)[0] == 400
+        assert len(jobs.added) == 2                                # nothing was queued for the refused ones
+    finally:
+        server.shutdown()
+
+
+def test_an_upload_without_teams_first_has_its_teams_read_from_the_scoreboard(tmp_path):
+    import itertools
+    import threading
+
+    from app.jobs import Jobs
+
+    lib = _library(tmp_path)
+    jobs = Jobs.__new__(Jobs)                     # the queue's list and lock only: no worker thread
+    jobs.lib, jobs.items, jobs._wake, jobs._ids = lib, [], threading.Condition(), itertools.count(1)
+    bare = lib.new_upload(2026, "No teams given", [], [])
+    typed = lib.new_upload(2026, "Teams given", [254, 1114, 118], [971, 148, 1678])
+    jobs.add_own(bare, "a.mp4", None, False, False)
+    jobs.add_own(typed, "b.mp4", None, False, False)
+    plans = {j.match: j.plan for j in jobs.items}
+    assert plans[bare] == ["add", "teams", "camera", "track"]
+    assert plans[typed] == ["add", "camera", "track"]
+    label, args = jobs._commands(jobs.items[0], "teams")[0]
+    assert args[:3] == ["read-teams", "--match", bare]

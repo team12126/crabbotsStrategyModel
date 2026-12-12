@@ -84,6 +84,10 @@ def start_seconds(text: str) -> float | None:
     return 60.0 * int(minutes or 0) + float(seconds)
 
 
+def _bad_teams():
+    raise ValueError("Team numbers are digits only.")
+
+
 def own_video(path: str) -> str:
     """The full path of a video file the user named, or a ValueError saying what is wrong with it."""
     f = Path((path or "").strip().strip('"'))
@@ -199,6 +203,15 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> Threadi
         if path == "/api/import":
             return {"added": jobs.add_own(body["match"], own_video(body.get("path", "")), start_seconds(body.get("start", "")),
                                           bool(body.get("thorough")), bool(body.get("video")))}
+        if path == "/api/upload":
+            def numbers(side) -> list[int]:
+                text = [str(t).strip() for t in (body.get(side) or [])]
+                return [int(t) for t in text if t] if all(t.isdigit() for t in text if t) else _bad_teams()
+            red, blue = numbers("red"), numbers("blue")
+            source = own_video(body.get("path", ""))
+            start = start_seconds(body.get("start", ""))
+            key = lib.new_upload(int(body["year"]), str(body.get("name", "")), red, blue)
+            return {"added": jobs.add_own(key, source, start, bool(body.get("thorough")), bool(body.get("video"))), "key": key}
         if path == "/api/fix":
             return {"fixes": lib.fix(body["key"], int(body["a"]), int(body["b"]), start_seconds(body.get("from", "")),
                                      start_seconds(body.get("to", "")))}

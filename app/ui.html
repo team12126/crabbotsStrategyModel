@@ -165,8 +165,7 @@ td.mono, .mono { font-family: var(--mono); font-size: 12px; }
 .check .tag { flex: none; min-width: 64px; text-align: center; }
 .check div { min-width: 0; } .check small { display: block; color: var(--dim); font: 11px var(--mono); overflow-wrap: anywhere; }
 
-/* ---- Choose matches */
-#matches .pagebody { grid-template-columns: 300px 1fr; }
+
 .runbar { display: flex; align-items: center; gap: 18px; padding: 9px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .runbar .spacer { flex: 1; }
 .ownbar { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -245,6 +244,20 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
 #setup .err { color: var(--bad); }
 #toast { position: fixed; right: 18px; bottom: 38px; z-index: 60; background: var(--raise); border: 1px solid var(--accent); padding: 9px 14px; max-width: 420px; opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none; }
 #toast.on { opacity: 1; transform: none; }
+.dropbig { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 26px 16px; margin-bottom: 8px;
+  border: 1px dashed var(--line2); background: var(--bg); cursor: pointer; text-align: center; }
+.dropbig:hover, .dropbig:focus-visible { border-color: var(--accent); outline: none; }
+.dropbig b { font-size: 16px; font-weight: 600; } .dropbig span { color: var(--mid); }
+#h-upload .dropbig { margin-bottom: 0; padding: 22px 16px; }
+.upform .field { margin-bottom: 18px; max-width: 760px; } .upform label, .upform summary { display: block; margin-bottom: 6px; color: var(--mid); letter-spacing: .06em; font-size: 12px; text-transform: uppercase; }
+.upform summary { cursor: pointer; } .upform details p { margin: 8px 0; }
+.teamgrid { display: grid; grid-template-columns: 60px repeat(3, 90px); gap: 8px; align-items: center; margin: 8px 0; }
+.upform .spacer, .runbar .spacer { flex: 1; }
+#dropzone { position: fixed; inset: 0; z-index: 90; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(0,0,0,.86); outline: 2px dashed var(--accent); outline-offset: -14px; }
+#dropzone.on { display: flex; }
+#dropzone b { font-size: 22px; font-weight: 600; } #dropzone span { color: var(--mid); }
+
 
 @media (max-width: 1180px) {
   body { grid-template-columns: 56px 1fr; }
@@ -265,7 +278,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   <nav aria-label="Main">
     <a href="#home" data-tab="home"><i data-icon="home"></i><span>Home</span></a>
     <h5>Process</h5>
-    <a href="#matches" data-tab="matches"><i data-icon="add"></i><span>Choose matches</span></a>
+    <a href="#upload" data-tab="upload"><i data-icon="upload"></i><span>Upload video</span></a>
     <a href="#queue" data-tab="queue"><i data-icon="queue"></i><span>Queue</span><b id="qcount" hidden></b></a>
     <h5>Review</h5>
     <a href="#results" data-tab="results"><i data-icon="play"></i><span>Results</span></a>
@@ -290,15 +303,17 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
 <main>
   <section class="page" id="home">
     <div class="pagehead"><div><h1>Home</h1><p id="home-sub">&nbsp;</p></div>
-      <div class="pa"><button class="primary" data-go="matches">Choose matches</button><button data-go="matches/own">Use my own video</button></div></div>
+      <div class="pa"><button class="primary" data-go="upload">Upload a video</button></div></div>
     <div class="pagebody">
+      <div class="box s12" id="h-upload"><div class="body">
+        <div class="dropbig" id="h-drop" tabindex="0" role="button" aria-label="Upload a video"><b>Upload any FRC match video</b><span>Drop the file here, or click. Then choose the year and give it a name.</span></div></div></div>
       <div class="box s12" id="h-start" hidden><h2>Start here</h2>
         <div class="steps">
-          <div class="step"><em>1</em><h3>Choose matches</h3><p>Pick a season and an event, then tick the matches you want. Or give it your own video file.</p>
-            <button class="primary" data-go="matches">Choose matches</button></div>
-          <div class="step"><em>2</em><h3>Let it process</h3><p>Videos are downloaded and robots tracked one match at a time, 12 to 20 minutes each on a free graphics card. Leave the app open.</p>
+          <div class="step"><em>1</em><h3>Upload a video</h3><p>Choose the year, drop any FRC match video onto the window and give it a name. A livestream you downloaded works.</p>
+            <button class="primary" data-go="upload">Upload a video</button></div>
+          <div class="step"><em>2</em><h3>Let it process</h3><p>Robots are tracked one video at a time, 12 to 20 minutes each on a free graphics card. Leave the app open.</p>
             <button data-go="queue">Open queue</button></div>
-          <div class="step"><em>3</em><h3>Review</h3><p>Watch the annotated video or the 3D replay, see where each team drives and compare teams.</p>
+          <div class="step"><em>3</em><h3>Review</h3><p>Watch the 3D replay, see where each team drives and where it spends its time, and compare teams.</p>
             <button data-go="guide">Read the guide</button></div>
         </div>
       </div>
@@ -306,7 +321,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
         <button class="card" data-go="results"><small>Matches processed</small><strong id="s-matches">–</strong><em id="e-matches">&nbsp;</em></button>
         <button class="card" data-go="results"><small>Events</small><strong id="s-events">–</strong><em id="e-events">&nbsp;</em></button>
         <button class="card" data-go="teams"><small>Teams seen</small><strong id="s-teams">–</strong><em id="e-teams">&nbsp;</em></button>
-        <button class="card" data-go="matches"><small>Event cameras set up</small><strong id="s-cameras">–</strong><em id="e-cameras">&nbsp;</em></button>
+        <button class="card" data-go="results"><small>Event cameras set up</small><strong id="s-cameras">–</strong><em id="e-cameras">&nbsp;</em></button>
         <button class="card" data-go="results"><small>Robot time followed</small><strong id="s-followed">–</strong><em id="e-followed">&nbsp;</em></button>
         <button class="card" data-go="rankings"><small>Scores read</small><strong id="s-scores">–</strong><em id="e-scores">&nbsp;</em></button>
       </div>
@@ -326,35 +341,25 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     </div>
   </section>
 
-  <section class="page" id="matches">
-    <div class="pagehead"><div><h1>Choose matches</h1><p>Pick a season and an event, tick the matches you want and press Process. A match whose video is not here is downloaded first, or you can give your own file.</p></div>
-      <div class="pa"><button id="own-open" title="Process a recording of your own for one of the matches">Use my own video</button></div></div>
-    <div class="pagebody">
-    <div class="box"><h2>Events <span class="n" id="ev-n"></span></h2>
-      <div class="pad"><span class="seg" id="season-m"></span></div>
-      <div class="pad"><input type="text" id="ev-q" placeholder="Search name or code" aria-label="Search events"></div>
-      <div class="scroll" id="events"></div></div>
-    <div class="box"><h2><span id="m-title">Matches</span><span class="n" id="m-n"></span></h2>
-      <div class="pad"><input type="text" id="m-q" placeholder="Show only matches with team number…" aria-label="Filter by team number"></div>
-      <div class="scroll"><table>
-        <thead><tr><th style="width:36px"><input type="checkbox" id="m-all" aria-label="Select all"></th><th>Match</th><th>Red</th><th>Blue</th><th>Video</th><th>Status</th></tr></thead>
-        <tbody id="mlist"></tbody></table></div>
-      <div class="ownbar" id="own" hidden>
-        <b>Your video of</b><select id="own-match" aria-label="Which match is it"></select>
-        <input type="text" id="own-path" placeholder="Full path of the video file" aria-label="Video file">
-        <button id="own-browse">Browse…</button>
-        <input type="text" id="own-start" placeholder="Match starts at (m:ss)" aria-label="Match starts at" title="Only needed if the video has no scoreboard with a match clock">
-        <button class="primary" id="own-run">Process this file</button><button id="own-cancel">Cancel</button>
-        <div class="mono dim" id="own-note">The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.</div>
-      </div>
-      <div class="runbar">
-        <span class="mono" id="m-sel">0 SELECTED</span>
-        <label title="Checks every frame several ways. About twice as slow; fewer wrong team numbers."><input type="checkbox" id="o-thorough" checked> Thorough pass (slower, more accurate)</label>
-        <label><input type="checkbox" id="o-video" checked> Annotated video</label>
-        <span class="spacer"></span><span class="mono dim" id="m-eta"></span>
-        <button class="primary" id="m-run" disabled>Process</button>
-      </div></div>
+  <section class="page" id="upload">
+    <div class="pagehead"><div><h1>Upload video</h1><p>Any FRC match video: a livestream you downloaded or a recording from the stands. Choose the game year, add the video and give it a name.</p></div></div>
+    <div class="pagebody"><div class="box s12 upform"><div class="body">
+      <div class="field"><label>1 &middot; Game year</label><span class="seg" id="up-year"></span></div>
+      <div class="field"><label>2 &middot; Video</label>
+        <div class="dropbig" id="up-drop" tabindex="0" role="button"><b id="up-file">Drop the video here</b><span id="up-hint">or click to choose a file</span></div>
+        <input type="text" id="up-path" placeholder="or paste the file's full path" aria-label="Video file"></div>
+      <div class="field"><label for="up-name">3 &middot; Name</label><input type="text" id="up-name" maxlength="80" placeholder="For example: Practice match 3, or Houston Qual 12"></div>
+      <details class="field" id="up-more"><summary>Only if the video has no scoreboard: the team numbers and when the match starts</summary>
+        <div class="teamgrid"><span class="t-red">RED</span><input type="text" inputmode="numeric" maxlength="5" aria-label="Red 1"><input type="text" inputmode="numeric" maxlength="5" aria-label="Red 2"><input type="text" inputmode="numeric" maxlength="5" aria-label="Red 3">
+          <span class="t-blue">BLUE</span><input type="text" inputmode="numeric" maxlength="5" aria-label="Blue 1"><input type="text" inputmode="numeric" maxlength="5" aria-label="Blue 2"><input type="text" inputmode="numeric" maxlength="5" aria-label="Blue 3"></div>
+        <p class="mono dim">The six team numbers are read from the scoreboard on the video. If it has none, type them here: red on the first row, blue on the second.</p>
+        <input type="text" id="up-start" placeholder="Match starts at (m:ss)" aria-label="Match starts at" title="Only needed if the video has no scoreboard with a match clock"></details>
+      <div class="mono dim" id="up-note">The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.</div>
     </div>
+    <div class="runbar">
+      <label title="Checks every frame several ways. About twice as slow; fewer wrong team numbers."><input type="checkbox" id="up-thorough" checked> Thorough pass (slower, more accurate)</label>
+      <span class="spacer"></span><button class="primary" id="up-run">Process this video</button>
+    </div></div></div>
   </section>
 
   <section class="page" id="queue">
@@ -369,7 +374,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   </section>
 
   <section class="page" id="results">
-    <div class="pagehead"><div><h1>Results</h1><p>Every processed match: the annotated video, a 3D replay, a heat map and paths, the score, and a picture to check the camera set-up by.</p></div></div>
+    <div class="pagehead"><div><h1>Results</h1><p>Every processed video: a 3D replay, a heat map and paths, the score, and a picture to check the camera set-up by.</p></div></div>
     <div class="pagebody">
     <div class="box"><h2>Processed matches <span class="n" id="r-n"></span></h2>
       <div class="pad"><input type="text" id="r-q" placeholder="Search match, event or team" aria-label="Search results"></div>
@@ -432,7 +437,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   </section>
 
   <section class="page" id="settings">
-    <div class="pagehead"><div><h1>Settings</h1><p>Where things are kept, what the app needs in order to work, and the optional Blue Alliance key.</p></div>
+    <div class="pagehead"><div><h1>Settings</h1><p>Where things are kept, what the app needs in order to work.</p></div>
       <div class="pa"><button id="st-copy" title="Copies a short report to paste into a message when something is wrong">Copy report for help</button></div></div>
     <div class="pagebody">
       <div class="box"><h2>Components <span class="n" id="st-ready"></span></h2><div class="checks" id="st-checks" style="grid-template-columns:1fr"></div></div>
@@ -440,11 +445,6 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
         <div class="box"><h2>Folders</h2><div class="body"><div class="folders" id="st-folders"></div>
           <div id="st-move" hidden><p class="dim" style="margin:12px 0 4px">Use another folder for videos and results from the next start. Existing files are not moved.</p>
             <div class="formrow"><input type="text" id="st-data-new" placeholder="D:\Scout data" aria-label="New data folder"><button id="st-data-set">Use this folder</button></div></div></div></div>
-        <div class="box"><h2>Blue Alliance key</h2><div class="body">
-          <p>Only needed for matches that are not already in the event list that comes with the app. It lets the app ask The Blue Alliance for a schedule. It is stored on this computer only.</p>
-          <p class="mono" id="st-tba-state">–</p>
-          <div class="formrow"><input type="password" id="st-tba" placeholder="Paste the key" aria-label="Blue Alliance key" autocomplete="off"><button class="primary" id="st-tba-save">Save</button><button id="st-tba-clear">Remove</button></div>
-          <p class="mono dim" id="st-tba-note"></p></div></div>
         <div class="box"><h2>This app</h2><div class="body"><dl class="kv" id="st-about"></dl></div></div>
       </div>
     </div>
@@ -454,13 +454,12 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     <div class="pagehead"><div><h1>Guide</h1><p>How to use it, how to read what it shows, and what to do when something goes wrong.</p></div></div>
     <div class="pagebody">
     <div class="box"><h2>Quick start</h2><div class="body">
-      <p><b>1. Choose matches.</b> Pick a season, then an event. Tick matches and press Process. A match needs a video: it is downloaded if it is not on this computer.</p>
-      <p><b>Use my own video.</b> For a match with no video here, give your own recording. The camera should stay still and see the whole field from the side. If the picture has no match clock, say at what time in the video the match starts.</p>
+      <p><b>1. Upload video.</b> Choose the game year, drop any FRC match video onto the window (or click the box and choose the file) and give it a name. Press Process. Nothing is uploaded anywhere: the file is read on this computer. The six team numbers are read from the scoreboard on the video, so every robot carries its team number. If the video has no scoreboard, type them under the optional heading.</p>
       <p><b>2. Queue.</b> One match runs at a time. Count on 12 to 20 minutes per match with the thorough pass, about half that without; longer if other programs are using the graphics card. You can close the window only when the queue is empty.</p>
-      <p><b>3. Review.</b> Results has each match. Teams, Autonomous and Rankings look across matches. The search box at the top finds a team, match or event from anywhere (press <kbd>/</kbd>).</p>
+      <p><b>3. Review.</b> Results has each match. Teams, Autonomous and Rankings look across matches. The search box at the top finds a team or a video from anywhere (press <kbd>/</kbd>).</p>
     </div></div>
     <div class="box"><h2>What each page is for</h2><div class="body">
-      <p><b>Results.</b> A match as an annotated video, a 3D replay, a map of where each robot went, the score as the stream's counter showed it, and a picture to check the camera set-up by. In the video a ring on the carpet follows each robot with its team number; a dashed ring means the robot is hidden and its position is filled in.</p>
+      <p><b>Results.</b> A video as a 3D replay on the real field, a heat map and paths of where each robot went, the score as the stream's counter showed it, and a picture to check the camera set-up by.</p>
       <p><b>Autonomous.</b> The paths driven in autonomous. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> One team over all its matches, drawn as if it always played from the left side.</p>
       <p><b>Rankings.</b> All teams side by side: their alliance's points and record, distance driven and speed, with a spreadsheet export.</p>
@@ -473,9 +472,9 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
       <p>With few processed matches these are anecdotes. Process several matches of a team before judging its habits.</p>
     </div></div>
     <div class="box"><h2>When something goes wrong</h2><div class="body">
-      <p><b>"The match clock could not be read."</b> The video has no scoreboard clock. Use your own file for that match and enter when the match starts.</p>
+      <p><b>"The match clock could not be read."</b> The video has no scoreboard clock. Upload it again and enter when the match starts (under the optional heading).</p>
+      <p><b>"The team numbers could not be read from this video's scoreboard."</b> Upload it again and type the six team numbers under the optional heading.</p>
       <p><b>"Automatic camera setup failed for this event."</b> The field could not be found in the picture. Try another match of the same event, or one where the whole field is in view. A new game needs its field points marked by hand once (see docs/new-game.md in the program folder).</p>
-      <p><b>"YouTube refused the download."</b> Try again later, or use your own file.</p>
       <p><b>"The graphics card ran out of memory."</b> Close other programs that use it. Settings shows whether a card was found.</p>
       <p><b>A page says "not placed on the field".</b> The camera could not be matched to the field in that match. Open Results, Camera, to see where its lines fall.</p>
       <p>Settings has a button that copies a short report to paste into a message for help.</p>
@@ -506,6 +505,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   <p class="err" id="setup-err"></p>
 </div>
 <div id="toast" role="status"></div>
+<div id="dropzone"><b>Drop the match video here</b><span>mp4, mkv, mov, webm, avi, m4v, ts, flv or wmv. It is read on this computer; nothing is uploaded.</span></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -532,6 +532,7 @@ function toast(text) {
 const ICONS = {
   home: '<path d="M2 7.5 8 2.5l6 5M3.5 6.8v6.7h3.4V10h2.2v3.5h3.4V6.8"/>',
   add: '<path d="M2.5 2.5h11v11h-11zM8 5.2v5.6M5.2 8h5.6"/>',
+  upload: '<path d="M8 10.5V2.5M4.6 5.8 8 2.5l3.4 3.3M2.5 10v3.5h11V10"/>',
   queue: '<path d="M3 4h10M3 8h10M3 12h6"/>',
   play: '<path d="M2.5 2.5h11v11h-11zM6.6 5.4l3.8 2.6-3.8 2.6z"/>',
   team: '<circle cx="8" cy="5.2" r="2.4"/><path d="M3.2 13.4c0-2.7 2.1-4.3 4.8-4.3s4.8 1.6 4.8 4.3"/>',
@@ -546,8 +547,8 @@ document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = `<svg vi
 const state = { seasons: [], season: null, teamSeason: null, events: [], event: null, matches: [], picked: new Set(),
   results: [], match: null, view: "video", teams: [], team: null, jobs: [], logJob: null, health: null, quality: null, overview: null,
   autoMode: "team", autoSeason: null, autoTeams: [], autoTeam: null, autoMatch: null, autoPick: null, autoAsk: 0 };
-const PAGES = ["home", "matches", "queue", "results", "auto", "teams", "rankings", "settings", "guide"];
-const TITLES = { home: "Home", matches: "Choose matches", queue: "Queue", results: "Results", auto: "Autonomous", teams: "Teams",
+const PAGES = ["home", "upload", "queue", "results", "auto", "teams", "rankings", "settings", "guide"];
+const TITLES = { home: "Home", upload: "Upload video", queue: "Queue", results: "Results", auto: "Autonomous", teams: "Teams",
   rankings: "Rankings", settings: "Settings", guide: "Guide" };
 function route() {
   const [tab, a, b, c] = (location.hash.slice(1) || "home").split("/");
@@ -558,7 +559,7 @@ function route() {
   closeSearch();
   const run = f => f().catch(e => toast(e.message));
   if (page === "home") run(showHome);
-  if (page === "matches") run(() => showMatchesPage(a));
+  if (page === "upload") run(showUpload);
   if (page === "queue") renderQueue();
   if (page === "results") run(() => showResults(a, b));
   if (page === "teams") run(() => showTeams(a, b));
@@ -569,7 +570,7 @@ function route() {
 const go = hash => { if (location.hash === "#" + hash) route(); else location.hash = hash; };
 document.addEventListener("click", e => {
   const g = e.target.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
-  const t = e.target.closest(".team[data-team]"); if (t) go(`teams/${t.dataset.team}/${t.dataset.season}`);
+  const t = e.target.closest(".team[data-team]"); if (t && +t.dataset.team > 0) go(`teams/${t.dataset.team}/${t.dataset.season}`);
 });
 $("back").onclick = () => history.back();
 
@@ -583,8 +584,7 @@ async function runSearch() {
   if ($("search").value.trim() !== q) return;
   const groups = [
     ["Teams", r.teams.map(t => ({ h: "Team " + t.team, s: `${t.season} season · ${t.matches} processed ${t.matches === 1 ? "match" : "matches"}`, go: `teams/${t.team}/${t.season}` }))],
-    ["Processed matches", r.matches.map(m => ({ h: m.label + " · " + m.event, s: `${m.red.join(" ")}  /  ${m.blue.join(" ")}`, go: "results/" + m.key }))],
-    ["Events", r.events.map(e => ({ h: e.name, s: `${e.key} · choose matches`, go: "matches/" + e.key }))]].filter(g => g[1].length);
+    ["Processed matches", r.matches.map(m => ({ h: m.label + " · " + m.event, s: `${m.red.join(" ")}  /  ${m.blue.join(" ")}`, go: "results/" + m.key }))]].filter(g => g[1].length);
   find.items = groups.flatMap(g => g[1]); find.at = find.items.length ? 0 : -1;
   let n = 0;
   $("search-out").innerHTML = groups.map(([name, list]) => `<h4>${name}</h4>` + list.map(x =>
@@ -648,15 +648,15 @@ function renderHome() {
       <td>${e.camera_ready ? '<span class="tag solid">SET UP</span>' : '<span class="tag off">NOT SET</span>'}</td>
       <td class="num mono">${e.placed == null ? "—" : `<span class="${e.placed < 0.9 ? "tag warn" : ""}">${pct(e.placed)}</span>`}</td>
       <td class="mono dim">${date(e.last)}</td>
-      <td class="num"><button data-event="${esc(e.key)}">Results</button> <button data-go="matches/${esc(e.key)}">Add more</button></td></tr>`).join("")
-    : `<tr><td colspan="6">${emptyGo("No events yet. Process a match and its event appears here.", "Choose matches", "matches")}</td></tr>`;
+      <td class="num"><button data-event="${esc(e.key)}">Results</button></td></tr>`).join("")
+    : `<tr><td colspan="6">${emptyGo("No events yet. Process a match and its event appears here.", "Upload a video", "upload")}</td></tr>`;
   $("h-events").querySelectorAll("[data-event]").forEach(b => b.onclick = () => { $("r-q").value = b.dataset.event; go("results"); });
   const qmap = new Map((q || []).map(x => [x.key, x]));
   $("recent").innerHTML = o.recent.length ? o.recent.map(r => `<tr><td class="nowrap"><b>${esc(r.label)}</b><div class="mono dim">${esc(r.event)}</div></td>
     <td class="nowrap">${chips(r.red, "red", r.season)}</td><td class="nowrap">${chips(r.blue, "blue", r.season)}</td>
     <td class="num mono">${qmap.has(r.key) ? pct(qmap.get(r.key).followed) : "…"}</td><td class="mono dim nowrap">${date(r.when)}</td>
     <td class="num nowrap">${[["video", "Video"], ["replay", "Replay"], ["map", "Map"], ["score", "Score"]].map(([v, t]) => `<button class="small" data-go="results/${esc(r.key)}/${v}">${t}</button>`).join("")}</td></tr>`).join("")
-    : `<tr><td colspan="6">${emptyGo("Nothing processed yet.", "Choose matches", "matches")}</td></tr>`;
+    : `<tr><td colspan="6">${emptyGo("Nothing processed yet.", "Upload a video", "upload")}</td></tr>`;
   renderNow(); renderAttention(); renderChecks("h-checks", state.health);
 }
 function homeLine(o) {
@@ -674,7 +674,7 @@ function renderNow() {
       <div class="mid">${esc(running.step || "Starting")}</div><div class="bar"><i style="width:${Math.round(running.progress * 100)}%"></i></div>
       <div class="mono dim">${Math.round(running.progress * 100)}% · about ${mins(running.left_s)} left${waiting.length ? " · " + waiting.length + " waiting" : ""}</div></div>`
     : waiting.length ? `<div class="now"><b>${waiting.length} waiting</b><div class="mid">Starting soon.</div></div>`
-    : `<div class="now"><div class="mid">Nothing is running.</div><div><button class="primary" data-go="matches">Choose matches</button></div></div>`;
+    : `<div class="now"><div class="mid">Nothing is running.</div><div><button class="primary" data-go="upload">Upload a video</button></div></div>`;
 }
 function issues() {
   const out = [], q = state.quality || [], h = state.health;
@@ -725,15 +725,9 @@ async function showSettings() {
     + folder("logs", "Logs", s.data + "\\app\\logs") + folder("program", "Program", s.program);
   $("st-folders").querySelectorAll("[data-open]").forEach(b => b.onclick = () => api("/api/open", { what: b.dataset.open }).catch(e => toast(e.message)));
   $("st-move").hidden = !s.can_move_data;
-  $("st-tba-state").textContent = s.tba_key ? "A key is set (" + s.tba_key + ")" + (s.tba_from_app ? "" : " in this computer's settings.") : "No key is set.";
   $("st-about").innerHTML = [["Version", s.version], ["Graphics card", $("gpu").textContent || "none found"], ["Seasons", s.seasons.join(", ")],
     ["Matches processed", state.overview ? state.overview.matches : "–"]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
 }
-$("st-tba-save").onclick = async () => {
-  try { await api("/api/settings", { tba_key: $("st-tba").value }); $("st-tba").value = ""; toast("Saved."); showSettings(); }
-  catch (e) { $("st-tba-note").textContent = e.message; }
-};
-$("st-tba-clear").onclick = async () => { await api("/api/settings", { tba_key: "" }); $("st-tba-note").textContent = ""; toast("Key removed."); showSettings(); };
 $("st-data-set").onclick = async () => {
   try { await api("/api/settings", { data_dir: $("st-data-new").value }); toast("Saved. The app will use that folder the next time it starts."); }
   catch (e) { toast(e.message); }
@@ -746,106 +740,67 @@ $("st-copy").onclick = async () => {
   try { await navigator.clipboard.writeText(text); toast("Copied. Paste it into a message."); } catch { toast("Could not copy: select the text in Components by hand."); }
 };
 
-/* ---------------------------------------------------------------- matches */
+/* ---------------------------------------------------------------- upload any video */
+async function showUpload() {
+  if (!state.seasons.length) state.seasons = await api("/api/seasons");
+  if (!state.upYear || !state.seasons.includes(state.upYear)) state.upYear = state.seasons[0];
+  seasonButtons($("up-year"), state.upYear, y => { state.upYear = y; showUpload(); });
+  if (state.dropPath) { setUploadFile(state.dropPath); state.dropPath = null; }
+}
+function setUploadFile(path) {
+  $("up-path").value = path;
+  $("up-file").textContent = path ? baseName(path) : "Drop the video here";
+  $("up-hint").textContent = path ? "Click to choose another file" : "or click to choose a file";
+  if (path && !$("up-name").value.trim()) $("up-name").value = baseName(path).replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").slice(0, 80);
+}
+async function chooseUploadFile() {
+  try { const r = await api("/api/pick_file", {}); if (r.path) setUploadFile(r.path); }
+  catch (e) { $("up-note").textContent = e.message; }
+}
+$("up-drop").onclick = chooseUploadFile;
+$("up-drop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseUploadFile(); } };
+$("up-path").onchange = () => setUploadFile($("up-path").value.trim().replace(/^"|"$/g, ""));
+$("h-drop").onclick = () => go("upload");
+$("h-drop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("upload"); } };
+$("up-run").onclick = async () => {
+  const boxes = [...document.querySelectorAll(".teamgrid input")].map(i => i.value.trim());
+  const body = { year: state.upYear, name: $("up-name").value, path: $("up-path").value, start: $("up-start").value,
+    red: boxes.slice(0, 3), blue: boxes.slice(3), thorough: $("up-thorough").checked, video: false };
+  $("up-run").disabled = true;
+  try { await api("/api/upload", body); }
+  catch (e) { $("up-note").textContent = e.message; $("up-run").disabled = false; return; }
+  $("up-run").disabled = false;
+  setUploadFile(""); $("up-name").value = $("up-start").value = ""; document.querySelectorAll(".teamgrid input").forEach(i => { i.value = ""; });
+  $("up-note").textContent = "The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.";
+  await pollJobs(); toast("Added to the queue."); go("queue");
+};
+
+/* ---------------------------------------------------------------- shared */
 function seasonButtons(el, current, pick) {
   el.innerHTML = state.seasons.map(y => `<button class="${y === current ? "on" : ""}" data-y="${y}">${y}</button>`).join("");
   el.querySelectorAll("button").forEach(b => b.onclick = () => pick(+b.dataset.y));
 }
-async function loadEvents(year) {
-  state.season = year;
-  seasonButtons($("season-m"), year, y => { state.event = null; state.matches = []; loadEvents(y); renderMatches(); });
-  state.events = await api("/api/events?year=" + year);
-  renderEvents();
-}
-function renderEvents() {
-  const q = $("ev-q").value.trim().toLowerCase();
-  const list = state.events.filter(e => !q || e.key.includes(q) || (e.name || "").toLowerCase().includes(q));
-  $("ev-n").textContent = list.length;
-  $("events").innerHTML = list.slice(0, 300).map(e => `<div class="row ${e.key === state.event ? "on" : ""}" tabindex="0" data-ev="${esc(e.key)}">
-    <div class="top"><span>${esc(e.name)}</span>${e.camera_ready ? '<span class="tag" title="The camera for this event is already set up">READY</span>' : ""}</div>
-    <div class="sub mono">${esc(e.key)} · ${esc(e.date)} · ${e.videos} videos</div></div>`).join("") || empty("No event matches that search.");
-  $("events").querySelectorAll("[data-ev]").forEach(r => r.onclick = r.onkeydown = ev => {
-    if (ev.type === "click" || ev.key === "Enter") go("matches/" + r.dataset.ev); });
-}
-async function showMatchesPage(event) {
-  if (event === "own") { state.wantOwn = true; event = undefined; }
-  const year = event ? +event.slice(0, 4) : state.season || state.seasons[0];
-  if (year !== state.season || !state.events.length) await loadEvents(year);
-  if (event && event !== state.event) {
-    state.event = event; state.picked.clear(); state.matches = [];
-    $("mlist").innerHTML = `<tr><td colspan="6">${empty("Loading…")}</td></tr>`;
-    renderEvents();
-    state.matches = await api("/api/matches?event=" + event);
-    const row = $("events").querySelector(".row.on"); if (row) row.scrollIntoView({ block: "nearest" });
-  } else if (state.event) state.matches = await api("/api/matches?event=" + state.event);
-  renderMatches();
-  if (state.wantOwn) { state.wantOwn = false; openOwn(null); }
-}
-const shownMatches = () => { const q = $("m-q").value.trim();
-  return state.matches.filter(m => !q || [...m.red, ...m.blue].some(t => String(t) === q)); };
-function renderMatches() {
-  const ev = state.events.find(e => e.key === state.event);
-  $("m-title").textContent = ev ? ev.name : "Matches";
-  const list = shownMatches(), busy = new Map(state.jobs.filter(j => j.state === "running" || j.state === "waiting").map(j => [j.match, j.state]));
-  $("m-n").textContent = state.event ? list.length + " matches" : "";
-  $("mlist").innerHTML = !state.event ? `<tr><td colspan="6">${empty("Choose an event on the left.")}</td></tr>` : list.map(m => `<tr>
-    <td><input type="checkbox" data-m="${esc(m.key)}" ${state.picked.has(m.key) ? "checked" : ""} ${m.available && !busy.has(m.key) ? "" : "disabled"} aria-label="Select ${esc(m.label)}"></td>
-    <td><b>${esc(m.label)}</b></td><td>${chips(m.red, "red", state.season)}</td><td>${chips(m.blue, "blue", state.season)}</td>
-    <td><span class="tag ${m.available ? "" : "off"}">${m.own ? "YOUR FILE" : m.on_disk ? "ON DISK" : m.available ? "ONLINE" : "NONE"}</span>${(!m.on_disk || m.own) && !busy.has(m.key) ? `<button class="small" data-own="${esc(m.key)}">Use my file</button>` : ""}</td>
-    <td>${busy.has(m.key) ? `<span class="tag">${busy.get(m.key).toUpperCase()}</span>` : m.done ? `<button data-go="results/${esc(m.key)}">Open results</button>` : '<span class="dim">—</span>'}</td></tr>`).join("");
-  $("mlist").querySelectorAll("input[data-m]").forEach(c => c.onchange = () => {
-    c.checked ? state.picked.add(c.dataset.m) : state.picked.delete(c.dataset.m); renderRunbar(); });
-  $("mlist").querySelectorAll("button[data-own]").forEach(b => b.onclick = () => openOwn(b.dataset.own));
-  renderRunbar();
-}
-function openOwn(key) {
-  if (!state.event || !state.matches.length) { toast("Choose an event on the left first, then press Use my own video."); return; }
-  const busy = new Set(state.jobs.filter(j => j.state === "running" || j.state === "waiting").map(j => j.match));
-  const list = state.matches.filter(m => !busy.has(m.key));
-  $("own-match").innerHTML = list.map(m => `<option value="${esc(m.key)}">${esc(m.label)}${m.done ? " (has results)" : ""}</option>`).join("");
-  const pick = key && list.some(m => m.key === key) ? key : (list.find(m => !m.on_disk && !m.done) || list[0] || {}).key;
-  if (!pick) { toast("Every match of this event is already in the queue."); return; }
-  $("own-match").value = pick;
-  $("own-path").value = $("own-start").value = "";
-  $("own-note").textContent = "The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.";
-  $("own").hidden = false; $("own-path").focus();
-}
-$("own-open").onclick = () => openOwn(null);
-$("own-cancel").onclick = () => { $("own").hidden = true; };
-$("own-browse").onclick = async () => {
-  $("own-browse").disabled = true;
-  try { const r = await api("/api/pick_file", {}); if (r.path) $("own-path").value = r.path; }
-  catch (e) { $("own-note").textContent = e.message; }
-  finally { $("own-browse").disabled = false; }
-};
-$("own-run").onclick = async () => {
-  const key = $("own-match").value, m = state.matches.find(x => x.key === key);
-  if (m && m.done && !confirm("This match already has results, which will be replaced. Continue?")) return;
-  try {
-    await api("/api/import", { match: key, path: $("own-path").value, start: $("own-start").value,
-      thorough: $("o-thorough").checked, video: $("o-video").checked });
-  } catch (e) { $("own-note").textContent = e.message; return; }
-  $("own").hidden = true; await pollJobs(); toast("Added your video to the queue."); go("queue");
-};
-function renderRunbar() {
-  const n = state.picked.size, ev = state.events.find(e => e.key === state.event);
-  $("m-sel").textContent = n + " SELECTED"; $("m-run").disabled = !n;
-  const each = ($("o-thorough").checked ? 820 : 480) + ($("o-video").checked ? 150 : 0);
-  $("m-eta").textContent = n ? "about " + mins(n * each + (ev && !ev.camera_ready ? 90 : 0)) : "";
-  const can = shownMatches().filter(m => m.available);
-  $("m-all").checked = can.length > 0 && can.every(m => state.picked.has(m.key));
-}
-$("ev-q").oninput = renderEvents; $("m-q").oninput = renderMatches;
-$("o-thorough").onchange = $("o-video").onchange = renderRunbar;
-$("m-all").onchange = e => { for (const m of shownMatches()) if (m.available) e.target.checked ? state.picked.add(m.key) : state.picked.delete(m.key); renderMatches(); };
-$("m-run").onclick = async () => {
-  const again = state.matches.filter(m => state.picked.has(m.key) && m.done).length;
-  if (again && !confirm(`${again} of these already have results, which will be replaced. Continue?`)) return;
-  const n = state.picked.size;
-  await api("/api/run", { matches: [...state.picked], thorough: $("o-thorough").checked, video: $("o-video").checked });
-  state.picked.clear(); await pollJobs(); toast(`Added ${n} ${n === 1 ? "match" : "matches"} to the queue.`); go("queue");
-};
-
+const baseName = p => String(p || "").split(/[\\/]/).pop();
+/* A video file dropped on the window. The window (Crabbots Scout.exe) hands back the file's real path, which a web page
+   is not allowed to read; in an ordinary browser the drop is explained and Browse is used instead. */
+const VIDEO_FILE = /\.(mp4|mkv|mov|webm|avi|m4v|ts|flv|wmv)$/i;
+const hasWindow = () => !!(window.chrome && window.chrome.webview);
+const withFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+let dragDepth = 0;
+window.addEventListener("dragenter", e => { if (!withFiles(e)) return; e.preventDefault(); dragDepth++; $("dropzone").classList.add("on"); });
+window.addEventListener("dragover", e => { if (!withFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+window.addEventListener("dragleave", e => { if (!withFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $("dropzone").classList.remove("on"); });
+window.addEventListener("drop", e => {
+  if (!withFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; $("dropzone").classList.remove("on");
+  const files = [...e.dataTransfer.files], video = files.find(f => VIDEO_FILE.test(f.name));
+  if (!video) { toast(files.length ? "That is not a video file this can read (mp4, mkv, mov, webm, avi, m4v, ts, flv, wmv)." : "Nothing to drop."); return; }
+  if (!hasWindow()) { toast("Dropping a file works in the Crabbots Scout window. Here, click the box and choose the file."); return; }
+  window.chrome.webview.postMessageWithAdditionalObjects("video", [video]);
+});
+if (hasWindow()) window.chrome.webview.addEventListener("message", e => {
+  if (e.data && e.data.video) { state.dropPath = e.data.video; toast("Got " + baseName(e.data.video)); go("upload"); }
+});
 /* ---------------------------------------------------------------- queue */
 async function pollJobs() {
   const before = new Map(state.jobs.map(j => [j.id, j.state]));
@@ -870,7 +825,7 @@ function renderQueue() {
       <td><div class="bar"><i style="width:${Math.round(j.progress * 100)}%"></i></div></td>
       <td class="num mono">${j.state === "running" || j.state === "waiting" ? mins(j.left_s) : j.took_s ? "took " + mins(j.took_s) : "—"}</td>
       <td class="num">${buttons}</td></tr>`; }).join("")
-    : `<tr><td colspan="6">${emptyGo("The queue is empty.", "Choose matches", "matches")}</td></tr>`;
+    : `<tr><td colspan="6">${emptyGo("The queue is empty.", "Upload a video", "upload")}</td></tr>`;
   $("qlist").querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => { await api("/api/cancel", { id: +b.dataset.cancel }); pollJobs(); });
   $("qlist").querySelectorAll("[data-log]").forEach(b => b.onclick = () => showLog(+b.dataset.log, true));
 }
@@ -894,14 +849,14 @@ async function showResults(key, view) {
   state.match = next;
   renderResultList();
   if (next && changed) await openMatch(next);
-  if (!next) { $("r-view").innerHTML = emptyGo("Nothing processed yet.", "Choose matches", "matches"); $("r-summary").hidden = true; }
+  if (!next) { $("r-view").innerHTML = emptyGo("Nothing processed yet.", "Upload a video", "upload"); $("r-summary").hidden = true; }
 }
 function renderResultList() {
   const q = $("r-q").value.trim().toLowerCase();
   const list = state.results.filter(r => !q || r.key.includes(q) || r.label.toLowerCase().includes(q) || [...r.red, ...r.blue].some(t => String(t) === q));
   $("r-n").textContent = list.length;
   $("rlist").innerHTML = list.map(r => `<div class="row ${r.key === state.match ? "on" : ""}" tabindex="0" data-r="${esc(r.key)}">
-    <div class="top"><b>${esc(r.label)}</b><span class="mono dim">${esc(r.event)}</span></div>
+    <div class="top"><b>${esc(r.label)}</b><span class="mono dim">${r.own ? "UPLOAD" : esc(r.event)}</span></div>
     <div class="sub mono">${r.red.join(" ")}  /  ${r.blue.join(" ")}</div></div>`).join("") || empty("No results match.");
   $("rlist").querySelectorAll("[data-r]").forEach(el => el.onclick = el.onkeydown = ev => {
     if (ev.type === "click" || ev.key === "Enter") go("results/" + el.dataset.r); });
@@ -909,8 +864,9 @@ function renderResultList() {
 $("r-q").oninput = renderResultList;
 async function openMatch(key) {
   const m = await api("/api/match?key=" + key);
+  if (m.own && !m.video && state.view === "video") state.view = "replay";       // an upload has no annotated video
   $("r-view").dataset.view = key + "/" + state.view;
-  const views = [["video", "Annotated video"], ["replay", "3D replay"], ["map", "Heatmap & paths"], ["score", "Score"], ["camera", "Camera"]];
+  const views = [...(m.own && !m.video ? [] : [["video", "Annotated video"]]), ["replay", "3D replay"], ["map", "Heatmap & paths"], ["score", "Score"], ["camera", "Camera"]];
   $("r-head").innerHTML = `<h1>${esc(m.label)}</h1><span class="mono mid">${esc(m.event)}</span>
     <span class="vs red">RED ${chips(m.red, "red", m.season)}${m.score ? `<b class="points red" title="Last score shown by the stream's counter">${m.score.red}</b>` : ""}</span>
     <span class="vs blue">BLUE ${chips(m.blue, "blue", m.season)}${m.score ? `<b class="points blue" title="Last score shown by the stream's counter">${m.score.blue}</b>` : ""}</span>
@@ -1236,7 +1192,7 @@ async function openAuto() {
   const byTeam = state.autoMode === "team", view = $("a-view"), head = $("a-head"), ask = ++state.autoAsk;
   if (byTeam ? !state.autoTeam : !state.autoMatch) {
     head.innerHTML = `<span class="dim">Choose a ${byTeam ? "team" : "match"} on the left.</span>`;
-    view.innerHTML = byTeam ? "" : emptyGo("Nothing processed yet.", "Choose matches", "matches");
+    view.innerHTML = byTeam ? "" : emptyGo("Nothing processed yet.", "Upload a video", "upload");
     return;
   }
   let d;

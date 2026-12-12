@@ -5,8 +5,10 @@ import contextlib
 import json
 import math
 import re
+import secrets
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +19,7 @@ from frctrack.analytics.scouting import auto_routines, mirror, own_left_alliance
 from frctrack.calibration.field import load_field
 from frctrack.config import load_config, load_seasons
 from frctrack.harvest.download import kept_video
+from frctrack.identity.schedule import own_record
 from frctrack.output import corrections
 
 MATCH_KEY = re.compile(r"\d{4}[a-z0-9]+_(qm|ef|qf|sf|f)\d+(m\d+)?")
@@ -152,6 +155,42 @@ class Library:
         self.auto_s = {y: float(seasons[y].auto_s) for y in self.fields}
         self._cache: dict[str, tuple[float, pd.DataFrame, float]] = {}
 
+    # ---- videos the user uploaded: a name they gave and, if they knew them, the six teams -----------------------------
+    def own(self, key: str) -> dict | None:
+        data = getattr(self, "data", None)
+        return own_record(data, key) if data is not None else None
+
+    def label(self, key: str) -> str:
+        """The name the user gave an uploaded video, else 'Qual 8' and so on."""
+        rec = self.own(key)
+        return str(rec["name"]) if rec and rec.get("name") else label_of(key)
+
+    def new_upload(self, year: int, name: str, red: list[int], blue: list[int]) -> str:
+        """Make room for an uploaded video: its own made-up event (so its camera is its own) and a record of what the
+        user said about it. Returns the match key the pipeline uses for it."""
+        if year not in self.fields:
+            raise ValueError(f"No such game: {year}.")
+        name = " ".join((name or "").split())
+        if not name:
+            raise ValueError("Give the video a name.")
+        if len(name) > 80:
+            raise ValueError("That name is too long (80 letters at most).")
+        if (red or blue) and not (len(red) == 3 and len(blue) == 3):
+            raise ValueError("Give all six team numbers (three for red, three for blue), or none of them.")
+        if len({*red, *blue}) != len(red) + len(blue) or any(not 1 <= t <= 99999 for t in (*red, *blue)):
+            raise ValueError("The team numbers must be six different numbers.")
+        folder = self.data / "app" / "own"
+        folder.mkdir(parents=True, exist_ok=True)
+        for _ in range(20):
+            key = f"{year}u{secrets.token_hex(3)}_qm1"
+            if not (folder / f"{key}.json").exists() and not self.run_dir(key).exists():
+                break
+        else:
+            raise RuntimeError("could not find a free name for the video")
+        (folder / f"{key}.json").write_text(json.dumps({"name": name, "year": year, "red": red, "blue": blue,
+                                                       "created": time.time()}), encoding="utf-8")
+        return key
+
     # ---- the manifest ------------------------------------------------------------------------------------------
     def _db(self, sql: str, args=()) -> list[dict]:
         uri = f"file:{(self.data / 'manifest.db').as_posix()}?mode=ro"
@@ -203,7 +242,8 @@ class Library:
     def info(self, key: str) -> dict:
         d, meta = self.run_dir(key), self.meta(key)
         sched = meta.get("schedule") or {}
-        return {"key": key, "label": label_of(key), "event": key.split("_")[0], "season": int(key[:4]),
+        return {"key": key, "label": self.label(key), "event": key.split("_")[0], "season": int(key[:4]),
+                "own": self.own(key) is not None,
                 "red": sched.get("red", []), "blue": sched.get("blue", []),
                 "on_field": meta.get("space") == "field" and int(key[:4]) in self.fields,
                 "placed": meta.get("calibrated_frac"),          # share of the video the camera could be placed in
@@ -381,6 +421,10 @@ class Library:
                     names[row["key"]] = row
             except sqlite3.Error:                 # no event list on this computer: events are shown by their code
                 pass
+        for k in by:
+            rec = self.own(k + "_qm1")
+            if rec:
+                names[k] = {"name": rec.get("name") or k, "total": 1}
         out = [{"key": k, "season": e["season"], "name": names.get(k, {}).get("name") or k,
                 "total": names.get(k, {}).get("total") or None, "processed": e["processed"], "last": e["last"],
                 "camera_ready": self.calibrated(k),
