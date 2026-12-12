@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-11",
+  "updated": "2026-12-12",
   "competitor": {
     "followed": 86.0,
     "right": 75.0,
@@ -109,6 +109,12 @@
       "milestone": "Autonomous path accuracy measured against the hand-tracked paths",
       "result": "Followed within 1 m for 88.9% of the autonomous period, position error median 0.33 m (90th percentile 0.56 m), wrong team 0%. Detected positions are off by more than 1 m 0.4% of the time; filled-in positions 26.7%.",
       "evidence": "phaseJ notes"
+    },
+    {
+      "date": "2026-12-12",
+      "milestone": "Benchmark finished: the five most exposed matches rerun with the newest code",
+      "result": "Robot-time placed went up in all five (ausc 92.3 -> 92.8, mnmi 97.0 -> 99.9, micmp2 98.7 -> 99.1, paben 94.2 -> 95.6, txbel 91.0 -> 92.9); the share named is about flat (mnmi 97.0 -> 98.2, txbel 77.6 -> 79.5, ausc 98.7 -> 99.3, micmp2 99.7 -> 99.5, paben 78.3 -> 77.5). 18-match benchmark now: placed median 94.5% (mean 93.8%), named median 98.6% (mean 92.9%); four low-camera matches are still under 80% named.",
+      "evidence": "phaseM summary_roots_a0.txt"
     }
   ],
 
@@ -192,20 +198,20 @@
 
   "benchmark_note": "Robot-time placed = share of the match where a robot is shown at a position, averaged over the six robots. Named = share of that time with a team number. Both are measured without hand labels. Stage 1 is the run of 2026-12-11 midday (before the camera-view fix); stage 2 is the newest run on the PC.",
   "benchmark": [
-    {"match": "2026ausc_qm13", "first": [92.3, 98.7], "latest": [92.3, 98.7], "stage": "1", "pending": true},
+    {"match": "2026ausc_qm13", "first": [92.3, 98.7], "latest": [92.8, 99.3], "stage": "2: view fix + class alliance"},
     {"match": "2026cthar_qm35", "first": [94.7, 99.8], "latest": [94.7, 99.8], "stage": "1"},
     {"match": "2026ilpe_qm17", "first": [99.0, 98.9], "latest": [99.0, 98.9], "stage": "1"},
-    {"match": "2026micmp2_qm60", "first": [98.7, 99.7], "latest": [98.7, 99.7], "stage": "1", "pending": true},
-    {"match": "2026mnmi_qm58", "first": [97.0, 97.0], "latest": [97.0, 97.0], "stage": "1", "pending": true},
+    {"match": "2026micmp2_qm60", "first": [98.7, 99.7], "latest": [99.1, 99.5], "stage": "2: view fix + class alliance"},
+    {"match": "2026mnmi_qm58", "first": [97.0, 97.0], "latest": [99.9, 98.2], "stage": "2: view fix + class alliance"},
     {"match": "2026mnum_qm51", "first": [92.6, 99.3], "latest": [92.6, 99.3], "stage": "1"},
     {"match": "2026mxmo_qm13", "first": [77.0, 62.6], "latest": [79.1, 67.7], "stage": "2: view fix"},
     {"match": "2026ncwak_qm38", "first": [98.6, 91.1], "latest": [98.6, 90.7], "stage": "2: view fix + class alliance"},
     {"match": "2026njski_qm5", "first": [93.3, 96.9], "latest": [94.5, 96.7], "stage": "2: view fix + class alliance"},
     {"match": "2026nvlv_qm2", "first": [94.5, 99.8], "latest": [94.5, 99.8], "stage": "1"},
-    {"match": "2026paben_qm67", "first": [94.2, 78.3], "latest": [94.2, 78.3], "stage": "1", "pending": true},
+    {"match": "2026paben_qm67", "first": [94.2, 78.3], "latest": [95.6, 77.5], "stage": "2: view fix + class alliance"},
     {"match": "2026qcmo_qm33", "first": [93.1, 99.3], "latest": [93.1, 99.3], "stage": "1"},
     {"match": "2026txama_qm15", "first": [92.2, 77.8], "latest": [92.2, 77.8], "stage": "1"},
-    {"match": "2026txbel_qm21", "first": [91.0, 77.6], "latest": [91.0, 77.6], "stage": "1", "pending": true},
+    {"match": "2026txbel_qm21", "first": [91.0, 77.6], "latest": [92.9, 79.5], "stage": "2: view fix + class alliance"},
     {"match": "2026vabla_qm41", "first": [97.4, 99.9], "latest": [97.4, 99.9], "stage": "2: view fix + class alliance"},
     {"match": "2026vagle_qm47", "first": [91.2, 98.1], "latest": [97.4, 98.1], "stage": "2: view fix"},
     {"match": "2026wasam_qm8", "first": [73.5, 99.2], "latest": [81.7, 99.6], "stage": "2: view fix + class alliance"},

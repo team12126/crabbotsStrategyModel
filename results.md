@@ -1,7 +1,7 @@
 # Results
 
 <!-- updated:start -->
-Last updated 2026-12-11.
+Last updated 2026-12-12.
 <!-- updated:end -->
 
 How well the tracker works, and how that has changed. Every number has a date, a test set and a source.
@@ -127,6 +127,7 @@ badly where the position is filled in between detections (26.7%). The error is i
 | 2026-12-11 | Camera view cut from the score banner (Virginia and Mexico fix) | Four never-seen matches pooled: nothing on a visible robot 10.93% -> 6.56%, right team 82.4% -> 88.0%, wrong 0.58% -> 0.29%, marker jumps 19 -> 11. Virginia alone: 12.78% -> 0.56%. | phaseJ notes; Breakthrough 6 email |
 | 2026-12-11 | The detector's class decides the alliance (default alliance_min_p 0.8 -> 0.0) | Snohomish (blue-lit venue): robot-time placed 54.2% -> 92.5%. Sammamish 73.5% -> 81.7%. NJ-Ski 93.3% -> 94.5%. Nothing got worse on the nine labelled matches or the four never-seen ones. | phaseJ notes; Breakthrough 7 email |
 | 2026-12-11 | Autonomous path accuracy measured against the hand-tracked paths | Followed within 1 m for 88.9% of the autonomous period, position error median 0.33 m (90th percentile 0.56 m), wrong team 0%. Detected positions are off by more than 1 m 0.4% of the time; filled-in positions 26.7%. | phaseJ notes |
+| 2026-12-12 | Benchmark finished: the five most exposed matches rerun with the newest code | Robot-time placed went up in all five (ausc 92.3 -> 92.8, mnmi 97.0 -> 99.9, micmp2 98.7 -> 99.1, paben 94.2 -> 95.6, txbel 91.0 -> 92.9); the share named is about flat (mnmi 97.0 -> 98.2, txbel 77.6 -> 79.5, ausc 98.7 -> 99.3, micmp2 99.7 -> 99.5, paben 78.3 -> 77.5). 18-match benchmark now: placed median 94.5% (mean 93.8%), named median 98.6% (mean 92.9%); four low-camera matches are still under 80% named. | phaseM summary_roots_a0.txt |
 <!-- timeline:end -->
 
 ## Four hand-tracked matches, current code
@@ -156,25 +157,25 @@ Robot-time placed = share of the match where a robot is shown at a position, ave
 
 | Match | Placed, first run | Placed, newest | Named, first run | Named, newest | Newest run |
 |---|---|---|---|---|---|
-| 2026ausc_qm13 | 92.3% | 92.3% | 98.7% | 98.7% | 1 (rerun running) |
+| 2026ausc_qm13 | 92.3% | 92.8% | 98.7% | 99.3% | 2: view fix + class alliance |
 | 2026cthar_qm35 | 94.7% | 94.7% | 99.8% | 99.8% | 1 |
 | 2026ilpe_qm17 | 99.0% | 99.0% | 98.9% | 98.9% | 1 |
-| 2026micmp2_qm60 | 98.7% | 98.7% | 99.7% | 99.7% | 1 (rerun running) |
-| 2026mnmi_qm58 | 97.0% | 97.0% | 97.0% | 97.0% | 1 (rerun running) |
+| 2026micmp2_qm60 | 98.7% | 99.1% | 99.7% | 99.5% | 2: view fix + class alliance |
+| 2026mnmi_qm58 | 97.0% | 99.9% | 97.0% | 98.2% | 2: view fix + class alliance |
 | 2026mnum_qm51 | 92.6% | 92.6% | 99.3% | 99.3% | 1 |
 | 2026mxmo_qm13 | 77.0% | 79.1% | 62.6% | 67.7% | 2: view fix |
 | 2026ncwak_qm38 | 98.6% | 98.6% | 91.1% | 90.7% | 2: view fix + class alliance |
 | 2026njski_qm5 | 93.3% | 94.5% | 96.9% | 96.7% | 2: view fix + class alliance |
 | 2026nvlv_qm2 | 94.5% | 94.5% | 99.8% | 99.8% | 1 |
-| 2026paben_qm67 | 94.2% | 94.2% | 78.3% | 78.3% | 1 (rerun running) |
+| 2026paben_qm67 | 94.2% | 95.6% | 78.3% | 77.5% | 2: view fix + class alliance |
 | 2026qcmo_qm33 | 93.1% | 93.1% | 99.3% | 99.3% | 1 |
 | 2026txama_qm15 | 92.2% | 92.2% | 77.8% | 77.8% | 1 |
-| 2026txbel_qm21 | 91.0% | 91.0% | 77.6% | 77.6% | 1 (rerun running) |
+| 2026txbel_qm21 | 91.0% | 92.9% | 77.6% | 79.5% | 2: view fix + class alliance |
 | 2026vabla_qm41 | 97.4% | 97.4% | 99.9% | 99.9% | 2: view fix + class alliance |
 | 2026vagle_qm47 | 91.2% | 97.4% | 98.1% | 98.1% | 2: view fix |
 | 2026wasam_qm8 | 73.5% | 81.7% | 99.2% | 99.6% | 2: view fix + class alliance |
 | 2026wasno_qm21 | 54.2% | 92.5% | 78.0% | 89.8% | 2: view fix + class alliance |
-| **mean of 18** | 90.2% | **93.4%** | 91.8% | **92.7%** | |
+| **mean of 18** | 90.2% | **93.8%** | 91.8% | **92.9%** | |
 
 Not in the table: 2026gadal_qm34: automatic camera set-up failed (needs field points marked by hand once).
 <!-- benchmark:end -->
@@ -214,7 +215,7 @@ These were measured and did not help, so they are not in the code.
 ## Weak spots
 
 - **Low camera angles.** Bumpers are blurry strips with no readable digits, so naming is weak there:
-  2026txbel, 2026paben, 2026txama and 2026mxmo have 22 to 32% of placed robot time unnamed (the names
+  2026txbel, 2026paben, 2026txama and 2026mxmo have 20 to 32% of placed robot time unnamed (the names
   that are hidden are only about 70% right, so hiding them is correct).
 - **Robots at the near wall** can be outside the main picture (the sixth robot in 2026wasam).
 - **Filled-in positions** are not reliable in autonomous (26.7% more than 1 m off).

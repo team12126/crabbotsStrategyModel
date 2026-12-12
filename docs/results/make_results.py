@@ -215,7 +215,7 @@ def chart_benchmark():
     axes[0].set_yticklabels([r["match"] for r in rows], fontsize=8.5)
     fig.tight_layout(w_pad=2)
     header(fig, "Never-seen matches without hand labels: newest run per match",
-           "grey dot = first run, blue dot = newest run, hollow dot = a rerun with the newest code is still going; axes start at 50%")
+           "grey dot = first run, blue dot = newest run (a hollow dot would mean a rerun is still going); axes start at 50%")
     save(fig, "benchmark.png")
 
 
