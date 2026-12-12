@@ -25,8 +25,17 @@ where the camera can find its bearings on the field, and that is the one step th
    It writes `config/fields/2027.yaml` (tag poses, field size, corners and centre line as landmarks, each
    alliance's half as its scoring zone) and the season's entry in `config/seasons.yaml`, with the
    broadcast conventions of the newest season. It reads both WPILib layout formats and lists what looks wrong.
-   Then edit by hand what only a person knows: the scoring and loading zones, full-height structures that robots
-   cannot drive through (`obstacles`), and the painted lines worth marking as landmarks.
+
+   **Big structures are found for you.** A structure with AprilTags on every side (the 2025 reef, the 2026 hub) is
+   worked out from the tag poses alone: the walls the tags sit on meet at the structure's corners. Each one is
+   written as an obstacle with its corners as landmarks (`structure_blue1_v1`, ...), which are the points the camera
+   model finds best. On the 2025 and 2026 layouts this gives the hand-drawn outlines to within a millimetre, so there
+   is no field drawing to read. A game whose structures are not tagged on every side gets a note to add them by hand.
+   The corners of the field are also written; delete any you cannot see (the 2025 corners are cut off by the coral
+   stations).
+
+   Then edit by hand what only a person knows: the scoring and loading zones (from the game manual) and any painted
+   lines worth marking as landmarks.
 2. **Videos.** Harvest them (`harvest`, `keep`) or use your own files (`add-video`).
 3. **Check it** before tracking anything:
 
@@ -47,9 +56,10 @@ where the camera can find its bearings on the field, and that is the one step th
    ```
 
    The model gets a class for every named point of every season (`2027:corner_nw` and so on), so the older games
-   stay in it. Use the new weights with `--keypoints v5` (on `event`, `calibrate --auto` and `season-check`);
-   every event after that is set up automatically.
-5. **Run it.** `event --event E --keypoints v5` (a whole event: download, set up the camera, track), or
+   stay in it. Use the new weights with `--keypoints v5` (on `event`, `calibrate --auto` and `season-check`), or set
+   `calibration.keypoints: v5` in `config.yaml` so the app and every command use them; every event after that is
+   set up automatically.
+5. **Run it.** `event --event E` (a whole event: download, set up the camera, track), or
    `run --match K` for one match whose camera is already set up.
 
 ## How many hand-marked events are enough
@@ -105,6 +115,8 @@ of those. The two clock failures were 2025arli_qm40 and 2025cmptx_sf2m1, broadca
 
 - **The generator** was run on the real 2025 layout: the tag poses it writes are identical to the ones already in
   `config/fields/2025.yaml`. Both WPILib formats (`tags`/`field` and `field-tags`/`field-dimensions`) are read.
+  The structure finder gives the two reef hexagons of 2025 and the two hub squares of 2026 to within a millimetre of
+  the outlines drawn by hand, and nothing else (tags on one wall only are not enclosed, so they are left out).
 - **The check** was run on 2025 and has unit tests for the clock advice, the plausibility test and the
   camera step.
 - **The camera test** above.

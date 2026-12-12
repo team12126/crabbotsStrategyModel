@@ -133,6 +133,7 @@ class CalibrationConfig:
     max_reproj_px: float = 8.0
     field_margin_m: float = 0.5
     centre_offset_m: float = 0.0      # reported position = this far beyond the bumper's near edge (robot centre)
+    keypoints: str = "v3b"            # field keypoint model (data/models/keypoints/<name>) for the automatic camera set-up
 
 
 @dataclass(frozen=True)

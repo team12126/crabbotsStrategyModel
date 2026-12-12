@@ -126,8 +126,12 @@ def cmd_new_season(args) -> None:
                      teleop_s=args.teleop_s, keypoints_like=args.keypoints_like, force=args.force)
     print(f"{args.year}: {out['tags']} tags -> {out['field']}; season entry (broadcast conventions of {out['like']}) "
           f"in {out['seasons']}")
+    if out["structures"]:
+        print(f"found {out['structures']} structure(s) from the tag poses: written as obstacles, corners as landmarks")
     for p in out["problems"]:
         print("!", p)
+    for n in out["notes"]:
+        print("note:", n)
     print("next: edit the zones in the field file, then `season-check --year", args.year, "`")
 
 
@@ -144,7 +148,7 @@ def cmd_season_check(args) -> None:
     if not args.no_camera:
         from ultralytics import YOLO
 
-        path = cfg.data / "models" / "keypoints" / args.keypoints / "best.pt"
+        path = cfg.data / "models" / "keypoints" / (args.keypoints or cfg.calibration.keypoints) / "best.pt"
         model = YOLO(str(path)) if path.exists() else None
     out = check_season(cfg, args.year, season, field, args.config.resolve().parent / "config" / season.field, matches,
                        TimerReader(cfg.data / ".cache" / "easyocr", gpu=not args.cpu), model, camera=not args.no_camera)
@@ -1225,7 +1229,8 @@ def cmd_event(args) -> None:
     have = [r["match_key"] for r in rows if kept_video(cfg.data, r["match_key"]) is not None]
     py = [sys.executable, "-m", "frctrack"]
     if not load_references(cfg.data, args.event) and have:
-        subprocess.run([*py, "calibrate", "--match", have[0], "--t", str(args.calib_t), "--keypoints", args.keypoints],
+        subprocess.run([*py, "calibrate", "--match", have[0], "--t", str(args.calib_t), "--keypoints",
+                        args.keypoints or cfg.calibration.keypoints],
                        check=False)
         if load_references(cfg.data, args.event):           # the predicted points are rough: refit to the tags
             subprocess.run([*py, "refine-calibration", "--events", args.event], check=False)
@@ -1333,7 +1338,7 @@ def main(argv: list[str] | None = None) -> None:
     sc.add_argument("--year", type=int, required=True)
     sc.add_argument("--matches", help="comma-separated match keys (default: --n spread over the events with a video)")
     sc.add_argument("--n", type=int, default=6)
-    sc.add_argument("--keypoints", default="v3b", help="keypoint model to try the camera set-up with")
+    sc.add_argument("--keypoints", help="keypoint model to try the camera set-up with (default: calibration.keypoints)")
     sc.add_argument("--no-camera", action="store_true", help="skip the camera set-up check")
     sc.add_argument("--cpu", action="store_true", help="read the overlay on the CPU")
     sc.add_argument("--json", type=Path, help="write every row to this file")
@@ -1528,7 +1533,7 @@ def main(argv: list[str] | None = None) -> None:
     scp.set_defaults(func=cmd_scores)
     evp = sub.add_parser("event", help="scout an event: download videos, auto-calibrate, track all matches, profiles")
     evp.add_argument("--event", required=True)
-    evp.add_argument("--keypoints", default="v3b", help="field keypoint model for automatic calibration")
+    evp.add_argument("--keypoints", help="field keypoint model for automatic calibration (default: calibration.keypoints)")
     evp.add_argument("--calib-t", type=float, default=60.0, help="video time used for the calibration frame")
     evp.add_argument("--quals-only", action="store_true")
     evp.add_argument("--skip-download", action="store_true")

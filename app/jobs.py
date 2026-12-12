@@ -173,7 +173,7 @@ class Jobs:
             return [("Reading your video", ["add-video", "--match", job.match, "--video", job.source])]
         if kind == "camera":
             at = "60" if job.start_s is None else f"{job.start_s + 53:.0f}"      # a moment well into the match
-            return [("Setting up the camera", ["calibrate", "--match", job.match, "--t", at, "--keypoints", "v3b"]),
+            return [("Setting up the camera", ["calibrate", "--match", job.match, "--t", at, "--keypoints", self.lib.cfg.calibration.keypoints]),
                     ("Refining the camera", ["refine-calibration", "--events", event])]
         if kind == "video":
             return [("Making the annotated video", ["render", "--run", str(self.lib.run_dir(job.match))])]

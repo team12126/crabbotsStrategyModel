@@ -1,12 +1,16 @@
 """New games: the field file and the season entry written from a WPILib AprilTag layout."""
 import json
+import math
+from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
 from frctrack.calibration.field import load_field
 from frctrack.config import load_seasons
-from frctrack.season import add_season, field_dict, new_season, read_layout, season_block, validate_field
+from frctrack.season import (add_season, field_dict, new_season, read_layout, season_block, structures_from_tags,
+                             validate_field)
 
 SEASONS = """\
 # comment kept
@@ -149,3 +153,46 @@ def test_the_block_is_plain_yaml(tmp_path):
     p.write_text("2097:\n  a: 1\n", encoding="utf-8")
     add_season(p, 2098, block)
     assert sorted(yaml.safe_load(p.read_text())) == [2097, 2098]
+
+
+FIELDS = Path(__file__).resolve().parents[1] / "config" / "fields"
+
+
+def _tag(x, y, yaw, z=1.2):
+    return [x, y, z, math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]
+
+
+def test_structures_from_tags_match_the_hand_made_outlines_of_2025_and_2026():
+    """The reef (2025) and the hub (2026) were drawn by hand from the manual; the tag poses give the same corners."""
+    for year, prefix in ((2025, "reef"), (2026, "hub")):
+        d = yaml.safe_load((FIELDS / f"{year}.yaml").read_text(encoding="utf-8"))
+        found = structures_from_tags({int(k): v for k, v in d["apriltags"].items()})
+        by_hand = [np.array(v) for k, v in d["obstacles"].items() if k.startswith(prefix)]
+        assert len(found) == len(by_hand) == 2
+        for outline in by_hand:
+            best = min(found, key=lambda c: np.linalg.norm(c.mean(axis=0) - outline.mean(axis=0)))
+            assert len(best) == len(outline)
+            assert all(np.linalg.norm(best - p, axis=1).min() < 0.02 for p in outline)
+
+
+def test_a_closed_ring_of_tags_is_a_structure_and_loose_wall_tags_are_not():
+    ring = {i: _tag(5 + 0.7 * math.cos(a), 4 + 0.7 * math.sin(a), a) for i, a in
+            enumerate(math.radians(30 + 60 * k) for k in range(6))}
+    wall = {10: _tag(0.0, 2.0, 0.0), 11: _tag(0.0, 3.5, 0.0), 12: _tag(0.0, 5.0, 0.0)}
+    (hexagon,) = structures_from_tags({**ring, **wall})
+    assert len(hexagon) == 6
+    assert np.allclose(np.linalg.norm(hexagon - [5, 4], axis=1), 0.7 / math.cos(math.radians(30)), atol=1e-3)
+    assert structures_from_tags(wall) == []                      # one side only: not enclosed
+
+
+def test_new_season_writes_the_structures_it_finds(config, tmp_path):
+    tags = [{"ID": i + 1, "pose": {"translation": {"x": 5 + 0.7 * math.cos(a), "y": 4 + 0.7 * math.sin(a), "z": 1.0},
+                                   "rotation": {"quaternion": {"W": math.cos(a / 2), "X": 0.0, "Y": 0.0, "Z": math.sin(a / 2)}}}}
+            for i, a in enumerate(math.radians(30 + 60 * k) for k in range(6))]
+    lay = tmp_path / "ring.json"
+    lay.write_text(json.dumps({"field-tags": tags, "field-dimensions": {"length": 16.5, "width": 8.0}}), encoding="utf-8")
+    out = new_season(config, 2027, lay, game="RING")
+    d = yaml.safe_load((config / "fields" / "2027.yaml").read_text(encoding="utf-8"))
+    assert out["structures"] == 1 and list(d["obstacles"]) == ["structure_blue1"]
+    assert len(d["obstacles"]["structure_blue1"]) == 6
+    assert {f"structure_blue1_v{k}" for k in range(1, 7)} <= set(d["landmarks"])
