@@ -121,6 +121,12 @@
       "milestone": "New games: generator, season-check command and a test of how many hand-marked events a new game needs (2025 as the new game)",
       "result": "A new game needs its field file and season entry (new-season, a minute) and its field points taught to the camera model. With one hand-marked event the camera was found on 10 of 10 unseen 2025 events, 8 of them within 0.5 m of the hand set-up (median 0.25 m); with seven events 9 of 10 within 0.35 m (median 0.18 m). The same check on the real 2025 matches: clock read 5 of 6, stream score counter below the official score as expected (5 of 5 plausible), camera ready 6 of 6.",
       "evidence": "phaseN curve_eval.jsonl, season_check_2025b.json"
+    },
+    {
+      "date": "2026-12-12",
+      "milestone": "Adaptability: 2025 benchmark without hand labels, and the whole procedure on 2024 as it stands",
+      "result": "2025 (four events the detector never trained on, one match each, nothing tuned): robot-time placed 91.2% mean, 96.1% of that named (95.3% placed when a no-show robot is left out); a camera model trained on 15 hand-calibrated 2025 events then gave 91.4% placed and 97.7% named on the same four. 2024 (a game nothing has been trained on, six matches, no changes): clock read 6 of 6, score counter read 6 of 6 (4 of 6 within the expected range of the official score), camera set up 0 of 6: the camera model needs the new game's points taught from a few hand-marked events.",
+      "evidence": "phaseM summary_roots25.txt, summary_roots25b.txt, phaseN season_check_2024.json"
     }
   ],
 
@@ -211,6 +217,28 @@
       "4": {"bcvi": 0.143, "cala": 0.201, "flor": 0.36, "hiho": 0.044, "iacf": 0.219, "mxmo": 0.165, "qcmo": 0.236, "txvic": 3.202, "cada": 0.039, "paca": 0.275},
       "7": {"bcvi": 0.13, "cala": 0.254, "flor": 0.345, "hiho": 0.148, "iacf": 0.154, "mxmo": 0.178, "qcmo": 0.189, "txvic": 1.661, "cada": 0.055, "paca": 0.318}
     }
+  },
+
+  "bench25": {
+    "note": "First columns: the production camera model (v3b). Last columns: a camera model trained afterwards on the 2026 events plus 15 hand-calibrated 2025 events (cada and paca held out), not yet the default. The four 2025 events the detector never trained on, one match each (the events have no other match video): the whole app path (add video, automatic camera set-up with the tag refinement, track, read bumpers), no hand labels, nothing tuned for 2025. Placed = share of robot-time with a position, over all six robots; on field = the same over the robots that were placed at all (a robot that never appears is a no-show). Named = share of the placed time with a team number.",
+    "rows": [
+      {"match": "2025cada_qm33", "old": {"placed": 91.2, "named": 93.7, "robots": 6, "on_field": 91.2}, "new": {"placed": 92.7, "named": 99.1, "on_field": 92.7}},
+      {"match": "2025ncash_qm27", "old": {"placed": 98.0, "named": 99.7, "robots": 6, "on_field": 98.0}, "new": {"placed": 98.0, "named": 99.7, "on_field": 98.0}},
+      {"match": "2025ntwc_qm9", "old": {"placed": 82.1, "named": 94.3, "robots": 5, "on_field": 98.5}, "new": {"placed": 82.1, "named": 94.2, "on_field": 98.6}},
+      {"match": "2025paca_qm30", "old": {"placed": 93.3, "named": 96.8, "robots": 6, "on_field": 93.3}, "new": {"placed": 92.9, "named": 97.6, "on_field": 92.9}}
+    ]
+  },
+
+  "adapt24": {
+    "note": "2024 (Crescendo), a game nothing has been trained on for the camera, run exactly as the code stands (no field points marked, no retraining). Events are ones the detector never trained on. Lens: heavy fisheye or normal wide, set by eye before the results.",
+    "rows": [
+      {"match": "2024ohcl_qm27", "lens": "heavy fisheye", "clock": [8.3, 161.6], "stream": [11, 59], "official": [13, 60], "fits": true, "camera": false},
+      {"match": "2024oktu_qm25", "lens": "heavy fisheye", "clock": [14.3, 167.2], "stream": [34, 18], "official": [37, 20], "fits": true, "camera": false},
+      {"match": "2024tnkn_qm21", "lens": "heavy fisheye", "clock": [7.8, 160.6], "stream": [50, 36], "official": [51, 41], "fits": true, "camera": false},
+      {"match": "2024onwat_qm21", "lens": "normal wide", "clock": [5.8, 156.8], "stream": [68, 35], "official": [75, 39], "fits": true, "camera": false},
+      {"match": "2024txcle_qm44", "lens": "normal wide", "clock": [1.8, 155.0], "stream": [55, 30], "official": [52, 43], "fits": false, "camera": false},
+      {"match": "2024txhou_qm20", "lens": "normal wide", "clock": [2.8, 156.0], "stream": [10, 66], "official": [25, 72], "fits": false, "camera": false}
+    ]
   },
 
   "benchmark_note": "Robot-time placed = share of the match where a robot is shown at a position, averaged over the six robots. Named = share of that time with a team number. Both are measured without hand labels. Stage 1 is the run of 2026-12-11 midday (before the camera-view fix); stage 2 is the newest run on the PC.",

@@ -120,5 +120,9 @@ of those. The two clock failures were 2025arli_qm40 and 2025cmptx_sf2m1, broadca
 - **The check** was run on 2025 and has unit tests for the clock advice, the plausibility test and the
   camera step.
 - **The camera test** above.
-- **Not yet run:** the whole procedure on a game the code has never touched. 2024 (a different game, with a
-  different field) is held back for that, once, with the steps above frozen.
+- **2024, a game nothing had been taught, run once with the code as it stands:** clock read on 6 of 6 matches, score
+  counter read on 6 of 6 (4 of 6 within the expected range of the official score: Crescendo adds climbing points
+  after the buzzer, so that range probably needs loosening for such games), camera set up on 0 of 6 with the message
+  that the model has no 2024 classes. Half of the six were heavy fisheye views; the lens made no difference to the
+  result, since the camera fails on all of them for the same reason.
+- **Not yet done on 2024:** marking events by hand, retraining, and tracking. The 2025 stand-in covers those steps.

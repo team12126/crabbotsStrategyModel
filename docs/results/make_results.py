@@ -12,6 +12,7 @@ To record a new milestone: add an entry to "timeline" in milestones.json, update
 new result belongs to, run this script, and edit the headline table in results.md.
 """
 import json
+import math
 from pathlib import Path
 
 import matplotlib
@@ -355,6 +356,50 @@ def new_game_md():
     return "\n".join(lines)
 
 
+def bench25_md():
+    b = DATA["bench25"]
+    new = any(r.get("new") for r in b["rows"])
+    head = "| Match | Placed | Named | Robots placed at all | Placed, robots on the field |"
+    sep = "|---|---|---|---|---|"
+    if new:
+        head += " With the new camera model: placed | named | placed, robots on the field |"
+        sep += "---|---|---|"
+    lines = [b["note"], "", head, sep]
+    for r in b["rows"]:
+        o = r["old"]
+        row = f"| {r['match']} | {o['placed']:.1f}% | {o['named']:.1f}% | {o['robots']} of 6 | {o['on_field']:.1f}% |"
+        if new:
+            n = r.get("new")
+            row += f" {n['placed']:.1f}% | {n['named']:.1f}% | {n['on_field']:.1f}% |" if n else " | | |"
+        lines.append(row)
+    rows = b["rows"]
+
+    def mean(key, which="old"):
+        v = [r[which][key] for r in rows if r.get(which)]
+        return sum(v) / len(v) if v else None
+    def up(v):                      # a mean that ends in exactly .x5 rounds up, as people read it
+        return f"{math.floor(v * 10 + 0.5 + 1e-9) / 10:.1f}%"
+    row = f"| **mean of {len(rows)}** | **{up(mean('placed'))}** | **{up(mean('named'))}** | | **{up(mean('on_field'))}** |"
+    if new:
+        row += f" **{up(mean('placed', 'new'))}** | **{up(mean('named', 'new'))}** | **{up(mean('on_field', 'new'))}** |"
+    lines.append(row)
+    return "\n".join(lines)
+
+
+def adapt24_md():
+    a = DATA["adapt24"]
+    lines = [a["note"], "", "| Match | Lens | Clock read | Score counter (red-blue) | Official | Counter in range | Camera set up |",
+             "|---|---|---|---|---|---|---|"]
+    for r in a["rows"]:
+        lines.append(f"| {r['match']} | {r['lens']} | {r['clock'][0]:.0f}-{r['clock'][1]:.0f} s | {r['stream'][0]}-{r['stream'][1]} | "
+                     f"{r['official'][0]}-{r['official'][1]} | {'yes' if r['fits'] else 'no'} | {'yes' if r['camera'] else 'no'} |")
+    rows = a["rows"]
+    for lens in ("heavy fisheye", "normal wide"):
+        sub = [r for r in rows if r["lens"] == lens]
+        lines.append(f"| **{lens}** | | {len(sub)} of {len(sub)} | | | {sum(r['fits'] for r in sub)} of {len(sub)} | {sum(r['camera'] for r in sub)} of {len(sub)} |")
+    return "\n".join(lines)
+
+
 def replace_block(text, name, body):
     a, b = f"<!-- {name}:start -->", f"<!-- {name}:end -->"
     i, j = text.index(a) + len(a), text.index(b)
@@ -372,6 +417,8 @@ def main():
     text = replace_block(text, "benchmark", benchmark_md())
     text = replace_block(text, "handnow", hand_now_md())
     text = replace_block(text, "newgame", new_game_md())
+    text = replace_block(text, "bench25", bench25_md())
+    text = replace_block(text, "adapt24", adapt24_md())
     text = replace_block(text, "updated", f"Last updated {DATA['updated']}.")
     path.write_text(text, encoding="utf-8")
     print("results.md refreshed")

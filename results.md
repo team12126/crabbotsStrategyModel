@@ -19,6 +19,7 @@ around them is written by hand.
 | Bumper number read right | 96.1% | about 92% | held-back crops, teams the reader never saw (theirs is measured differently) |
 | Camera set-up right on a new event | 23 of 24 | not published | 24 random 2026 events |
 | Autonomous period followed within 1 m | 88.9% (median error 0.33 m) | not published | four hand-tracked matches |
+| Tracking a game it was just taught (2025), no hand labels | 91.2% placed (95.3% over the robots that played), 96.1% of that named | not published | four never-seen 2025 matches |
 | Camera set-up on a new game, one hand-marked event | found on 10 of 10, within 0.5 m of the hand set-up on 8 of 10 | not published | 10 unseen 2025 events, 2025 treated as a new game |
 | Time per match | 12 to 19 min with a free GPU (60 to 80 min when the GPU is shared) | 5 to 9 min | |
 | Cameras used | one (the main picture) | three | |
@@ -104,10 +105,29 @@ badly where the position is filled in between detections (26.7%). The error is i
 
 ![Benchmark](docs/results/benchmark.png)
 
-### Adding a new game
+## Adaptability
 
-How many hand-marked events does the camera model need to learn a new game? Tested with 2025 as the
-new game (2024 is held back for a last blind swap-out test). Step by step guide: [docs/new-game.md](docs/new-game.md).
+How well the system copes with a new game, and what it takes. Step by step: [docs/new-game.md](docs/new-game.md).
+The 2025 numbers come from using 2025 as the stand-in for a new game; 2024, a game nothing had been trained on,
+was run once, as the code stands.
+
+**What carries over and what does not.** The robot detectors, the bumper reader, the identity solving, the smoothing
+and the score (read from the stream's counter, not worked out from the rules) do not depend on the game. Three things
+do: the field file (written in about a minute from the AprilTag layout, with the big tagged structures found from the
+tag poses), where the broadcast puts its clock and score (checked by `season-check`), and the camera model, which has to
+learn the new game's field points from a few hand-marked events. That last step is the only one that needs a person.
+
+| Measure | Result | Test |
+|---|---|---|
+| Field file and season entry | about a minute; the reef (2025) and hub (2026) corners found from the tag poses match the hand-drawn outlines to within 1 mm | the real 2025 and 2026 layouts |
+| Camera on a game with nothing marked | not set up (0 of 6), and the check says why and what to do | 2024, six matches |
+| Camera after one hand-marked event | found on 10 of 10 unseen events, 8 within 0.5 m (median 0.25 m) | 2025 as the new game |
+| Camera after seven hand-marked events | found on 10 of 10, 9 within 0.35 m (median 0.18 m) | same |
+| Tracking events the models never trained on | 91.2% of robot-time placed (95.3% over the robots that were on the field), 96.1% of that named | 2025, four matches, no hand labels |
+| Match clock on a game with nothing taught | read in 6 of 6 | 2024, six matches |
+| Score counter on a game with nothing taught | read in 6 of 6, within the expected range of the official score in 4 of 6 | same |
+
+### The camera model: how many hand-marked events
 
 ![New game camera test](docs/results/new_game.png)
 
@@ -128,7 +148,80 @@ Read it as a rough guide, not a precise curve: one training run per row, ten eve
 single event can swing the count (the camera on iacf was lost at 2 events and found again at 4), so the
 rows are not a smooth trend. What is solid: with one hand-marked event the camera is found on all ten
 unseen events and eight of them are within half a metre; more events mostly pull the middle in (0.25 m ->
-0.18 m median) and do not remove the hard event (txvic, 0.5 to 3.2 m at every size).
+0.18 m median) and do not remove the hard event (txvic, 0.5 to 3.2 m at every size). These are raw fits;
+a real run adds the AprilTag refinement afterwards.
+
+### A game the system has only just been taught (2025)
+
+The four 2025 events the detector never trained on, through the whole path as the app runs it, with no hand
+labels and nothing tuned for 2025. The camera model had seen four hand-marked 2025 events.
+
+<!-- bench25:start -->
+First columns: the production camera model (v3b). Last columns: a camera model trained afterwards on the 2026 events plus 15 hand-calibrated 2025 events (cada and paca held out), not yet the default. The four 2025 events the detector never trained on, one match each (the events have no other match video): the whole app path (add video, automatic camera set-up with the tag refinement, track, read bumpers), no hand labels, nothing tuned for 2025. Placed = share of robot-time with a position, over all six robots; on field = the same over the robots that were placed at all (a robot that never appears is a no-show). Named = share of the placed time with a team number.
+
+| Match | Placed | Named | Robots placed at all | Placed, robots on the field | With the new camera model: placed | named | placed, robots on the field |
+|---|---|---|---|---|---|---|---|
+| 2025cada_qm33 | 91.2% | 93.7% | 6 of 6 | 91.2% | 92.7% | 99.1% | 92.7% |
+| 2025ncash_qm27 | 98.0% | 99.7% | 6 of 6 | 98.0% | 98.0% | 99.7% | 98.0% |
+| 2025ntwc_qm9 | 82.1% | 94.3% | 5 of 6 | 98.5% | 82.1% | 94.2% | 98.6% |
+| 2025paca_qm30 | 93.3% | 96.8% | 6 of 6 | 93.3% | 92.9% | 97.6% | 92.9% |
+| **mean of 4** | **91.2%** | **96.1%** | | **95.3%** | **91.4%** | **97.7%** | **95.6%** |
+<!-- bench25:end -->
+
+The last three columns use a camera model trained afterwards on the 2026 events plus 15 hand-calibrated 2025 events
+(cada and paca were held out of it). Over the same four matches it gives 91.4% placed and 97.7% named: placed is flat,
+named is up mostly on cada (93.7% to 99.1%), and paca is mixed (placed -0.4, named +0.8). Its raw camera fit on the
+two held-out events with a hand set-up is closer (median floor error 0.07 m against 0.14 m on cada, 0.34 m against
+0.51 m on paca). Four matches is a small sample, and it is not the default model: `v3b` stays the default, so the 2026
+results above stand until the new model has been checked on 2026 events.
+
+For comparison, the 2026 benchmark has a median of 94.5% placed and 98.6% named (mean 93.8% and 92.9%). 2025ncash
+is as good as the best 2026 matches. In 2025ntwc one robot never appears in the video (red's third team is a no-show: two red robots in the frames I
+checked), which is why its placed share is 82.1% over six robots and 98.5% over the five that played. The only
+hand-tracked 2025 match is 2025hop_qm2 (91.0% followed, 89.5% right team, 0.07% wrong), above in the headline table.
+
+### A game nothing has been taught (2024)
+
+Run exactly as the code stands: no field points marked, no retraining, six matches from events the detector never
+trained on. Lens type was set by eye before the results.
+
+<!-- adapt24:start -->
+2024 (Crescendo), a game nothing has been trained on for the camera, run exactly as the code stands (no field points marked, no retraining). Events are ones the detector never trained on. Lens: heavy fisheye or normal wide, set by eye before the results.
+
+| Match | Lens | Clock read | Score counter (red-blue) | Official | Counter in range | Camera set up |
+|---|---|---|---|---|---|---|
+| 2024ohcl_qm27 | heavy fisheye | 8-162 s | 11-59 | 13-60 | yes | no |
+| 2024oktu_qm25 | heavy fisheye | 14-167 s | 34-18 | 37-20 | yes | no |
+| 2024tnkn_qm21 | heavy fisheye | 8-161 s | 50-36 | 51-41 | yes | no |
+| 2024onwat_qm21 | normal wide | 6-157 s | 68-35 | 75-39 | yes | no |
+| 2024txcle_qm44 | normal wide | 2-155 s | 55-30 | 52-43 | no | no |
+| 2024txhou_qm20 | normal wide | 3-156 s | 10-66 | 25-72 | no | no |
+| **heavy fisheye** | | 3 of 3 | | | 3 of 3 | 0 of 3 |
+| **normal wide** | | 3 of 3 | | | 1 of 3 | 0 of 3 |
+<!-- adapt24:end -->
+
+The camera cannot be set up on any of the six, because the keypoint model has no classes for 2024; the check says so and
+says what to do (mark a few events by hand, then build the dataset and train). It fails the same way on the fisheye
+and the normal views, so the lens is not what stops it. Nothing can be tracked until that is done. The clock was read on
+all six with the 2024 entry that was already in the season file (its bands were not touched for this test). The score counter was read on all six; on txcle and txhou it falls
+outside the range the check expects (not above the official score, at least half of it). Crescendo adds endgame climbing
+points after the buzzer, so that range, set from 2025, probably needs loosening for games with large endgame
+points; it was not changed for this test.
+
+### What to expect when the next game comes out
+
+1. At kickoff: `new-season` from the published AprilTag layout (a minute). Add the zones from the manual.
+2. At the first events: mark one or two events by hand (the camera test above says one is enough to start, four at
+   different venues is a safer plan), build the dataset and train a new camera model from the base weights on all
+   seasons plus the new one (about an hour and a half on the GPU), and set `calibration.keypoints` to it.
+3. From then on every event is set up automatically; run `season-check` to see what else needs a change (clock and
+   score bands, the counter range).
+4. The bar for a new game: better than the competitor's published figures out of the box (86% followed, 75% right team,
+   about 1.1% wrong); the 2026 level needs fine tuning for the game.
+
+Not tested end to end on a game nothing had been taught: the marking and retraining step (done on 2025, whose seasons
+the models had partly seen, not on 2024), and tracking on 2024. Fisheye broadcast views (2024) were not run past the
+camera step; the 2025 and 2026 broadcasts are not fisheye.
 
 ## Timeline
 
@@ -156,6 +249,7 @@ unseen events and eight of them are within half a metre; more events mostly pull
 | 2026-12-11 | Autonomous path accuracy measured against the hand-tracked paths | Followed within 1 m for 88.9% of the autonomous period, position error median 0.33 m (90th percentile 0.56 m), wrong team 0%. Detected positions are off by more than 1 m 0.4% of the time; filled-in positions 26.7%. | phaseJ notes |
 | 2026-12-12 | Benchmark finished: the five most exposed matches rerun with the newest code | Robot-time placed went up in all five (ausc 92.3 -> 92.8, mnmi 97.0 -> 99.9, micmp2 98.7 -> 99.1, paben 94.2 -> 95.6, txbel 91.0 -> 92.9); the share named is about flat (mnmi 97.0 -> 98.2, txbel 77.6 -> 79.5, ausc 98.7 -> 99.3, micmp2 99.7 -> 99.5, paben 78.3 -> 77.5). 18-match benchmark now: placed median 94.5% (mean 93.8%), named median 98.6% (mean 92.9%); four low-camera matches are still under 80% named. | phaseM summary_roots_a0.txt |
 | 2026-12-12 | New games: generator, season-check command and a test of how many hand-marked events a new game needs (2025 as the new game) | A new game needs its field file and season entry (new-season, a minute) and its field points taught to the camera model. With one hand-marked event the camera was found on 10 of 10 unseen 2025 events, 8 of them within 0.5 m of the hand set-up (median 0.25 m); with seven events 9 of 10 within 0.35 m (median 0.18 m). The same check on the real 2025 matches: clock read 5 of 6, stream score counter below the official score as expected (5 of 5 plausible), camera ready 6 of 6. | phaseN curve_eval.jsonl, season_check_2025b.json |
+| 2026-12-12 | Adaptability: 2025 benchmark without hand labels, and the whole procedure on 2024 as it stands | 2025 (four events the detector never trained on, one match each, nothing tuned): robot-time placed 91.2% mean, 96.1% of that named (95.3% placed when a no-show robot is left out); a camera model trained on 15 hand-calibrated 2025 events then gave 91.4% placed and 97.7% named on the same four. 2024 (a game nothing has been trained on, six matches, no changes): clock read 6 of 6, score counter read 6 of 6 (4 of 6 within the expected range of the official score), camera set up 0 of 6: the camera model needs the new game's points taught from a few hand-marked events. | phaseM summary_roots25.txt, summary_roots25b.txt, phaseN season_check_2024.json |
 <!-- timeline:end -->
 
 ## Four hand-tracked matches, current code
