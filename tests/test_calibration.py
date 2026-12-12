@@ -142,7 +142,7 @@ def test_keypoint_labels_only_tags_facing_the_camera(field):
     assert tags and all(yaw[i] != 90 for i in tags)                 # +y-facing tags face away from a -y camera
     assert any(yaw[i] == 270 for i in tags) and "center_y0" in kp
     pts = {k: np.array(v) for k, v in kp.items()}
-    cam2, rms, region = fit_from_keypoints(pts, field, (1280, 720))
+    cam2, rms, region, used = fit_from_keypoints(pts, field, (1280, 720))
     assert rms < 1.0 and np.linalg.norm(cam2.position() - cam.position()) < 0.2
 
 
@@ -170,3 +170,164 @@ def test_main_view_bottom_is_the_panel_seam_below_the_field_points():
     assert main_view_bottom(img, 350.0) == pytest.approx(470, abs=2)
     img[470:] = 90
     assert main_view_bottom(img, 350.0) is None                      # no seam to read
+
+
+def _banner_frame(seed=0):
+    """A broadcast frame whose main view runs down to a plain dark banner over a bar with the scores."""
+    rng = np.random.default_rng(seed)
+    img = np.full((720, 1280, 3), 90, np.uint8)
+    img += rng.integers(0, 8, img.shape, dtype=np.uint8)            # field: texture, no steps
+    img[551:600] = 30                                                # banner (the match name), plain and dark
+    img[600:, :640] = (200, 90, 30)                                  # the bar: blue and red blocks
+    img[600:, 640:] = (40, 40, 200)
+    return img
+
+
+def test_score_bar_top_is_the_banner_not_the_foot_of_the_near_wall():
+    from frctrack.calibration.keypoints import main_view_bottom, score_bar_top
+
+    img = _banner_frame()
+    assert score_bar_top(img, 350.0) == pytest.approx(551, abs=2)
+    img[500:551, :900] -= 40                                         # the near wall's foot: a step over most of the width
+    assert main_view_bottom(img, 350.0) == pytest.approx(500, abs=2)             # which the plain seam rule takes for a seam
+    assert main_view_bottom(img, 350.0, min_frac=0.9, rows=(354, 530)) is None   # but it is not an unmistakable one
+    assert score_bar_top(img, 350.0) == pytest.approx(551, abs=2)
+    assert score_bar_top(img, 560.0) is None                         # a field point inside the banner: not a banner
+    plain = np.full((720, 1280, 3), 90, np.uint8)
+    plain += np.random.default_rng(1).integers(0, 8, plain.shape, dtype=np.uint8)
+    assert score_bar_top(plain, 350.0) is None                       # a frame without one
+    textured = _banner_frame()
+    textured[551:600] = np.random.default_rng(2).integers(0, 110, textured[551:600].shape, dtype=np.uint8)
+    assert score_bar_top(textured, 350.0) is None                    # a busy band is not a banner
+
+
+def test_a_banner_ends_the_view_at_the_banner_unless_another_cameras_panel_comes_first(field):
+    from frctrack.calibration.keypoints import fit_from_keypoints
+
+    cam = look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0], f=1050)
+    pts = seen_points(field, cam)
+    img = _banner_frame()
+    img[500:551, :900] -= 40                                         # an edge inside the main view
+    got = fit_from_keypoints(pts, field, (1280, 720), img)
+    assert got is not None and got[2][2][1] == pytest.approx(551, abs=2)       # region polygon: down to the banner
+    low = int(max(p[1] for p in pts.values()))
+    img = _banner_frame()
+    img[low + 20:551] = (60, 160, 60)                                # a panel of another camera right under the field
+    got = fit_from_keypoints(pts, field, (1280, 720), img)
+    assert got is not None and got[2][2][1] == pytest.approx(low + 20, abs=2)
+
+
+def _stripes(seed):
+    """A frame of vertical structure (columns of different brightness), the same all the way down."""
+    cols = np.random.default_rng(seed).integers(40, 200, (1, 1280, 1)).astype(np.uint8)
+    return np.repeat(np.repeat(cols, 720, axis=0), 3, axis=2)
+
+
+def test_continuity_across_is_low_where_two_pictures_meet_and_high_where_one_goes_on():
+    from frctrack.calibration.keypoints import continuity_across
+
+    one = _stripes(0)
+    assert continuity_across(one, 450) > 0.9
+    two = one.copy()
+    two[450:] = _stripes(1)[450:]                                    # another camera's picture below row 450
+    assert abs(continuity_across(two, 450)) < 0.2
+    assert continuity_across(two, 2) == 0.0                          # too near the edge to judge
+
+
+def test_a_guessed_view_bottom_is_not_used_where_the_picture_goes_on(field):
+    from frctrack.calibration.keypoints import fit_from_keypoints
+
+    cam = look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0], f=1050)
+    pts = seen_points(field, cam)
+    low = max(p[1] for p in pts.values())
+    guess = low + 0.05 * 720
+    one = _stripes(0)
+    got = fit_from_keypoints(pts, field, (1280, 720), one)
+    assert got is not None and got[2][2][1] == 720                   # the view is the whole frame
+    two = one.copy()
+    two[int(guess):] = _stripes(1)[int(guess):]                      # a panel of another camera below the guess
+    got = fit_from_keypoints(pts, field, (1280, 720), two)
+    assert got is not None and got[2][2][1] in (720, pytest.approx(guess, abs=1))      # then it is a candidate again
+
+
+def seen_points(field, cam, noise=0.5, seed=0):
+    from frctrack.calibration.keypoints import season_points
+
+    rng = np.random.default_rng(seed)
+    out = {}
+    for name, X in season_points(field).items():
+        p = cam.project(X[None])[0]
+        if 0 <= p[0] < 1280 and 0 <= p[1] < 720:
+            out[name] = p + rng.normal(0, noise, 2)
+    return out
+
+
+def test_wrong_and_end_swapped_points_do_not_sink_the_set_up(field):
+    from frctrack.calibration.keypoints import fit_from_keypoints, season_points, twins
+
+    cam = look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0], f=1050)
+    pts = seen_points(field, cam)
+    names = sorted(pts)
+    tw = twins(season_points(field), field.length, field.width)
+    assert len(names) >= 14 and all(tw[tw[n]] == n for n in names)
+    bad = dict(pts)
+    for n in names[:3]:
+        bad[n] = bad[n] + [150.0, -90.0]                        # wild predictions
+    swapped = [n for n in names[3:] if tw[n] in names[3:] and n < tw[n]][:3]
+    assert len(swapped) == 3
+    for n in swapped:                                           # each named as its twin at the other end
+        bad[n], bad[tw[n]] = pts[tw[n]], pts[n]
+    cam2, rms, region, used = fit_from_keypoints(bad, field, (1280, 720))
+    assert rms < 1.5 and np.linalg.norm(cam2.position() - cam.position()) < 0.4
+    assert all(n not in used or np.linalg.norm(used[n] - pts[n]) < 5 for n in names if n in pts)
+
+
+def test_a_camera_that_is_not_beside_the_field_is_refused(field):
+    from frctrack.calibration.keypoints import main_camera
+
+    assert main_camera(look_at([8.3, -9.0, 5.0], [8.3, 4.0, 0.0]), field)
+    assert main_camera(look_at([9.5, 25.0, 9.0], [8.3, 4.0, 0.0]), field)
+    assert not main_camera(look_at([-8.0, 70.0, 20.0], [8.3, 4.0, 0.0]), field)
+    assert not main_camera(look_at([22.0, -6.0, 5.0], [8.3, 4.0, 0.0]), field)
+
+
+def test_a_wide_lens_can_be_mapped_back_out_to_the_corners(field):
+    from frctrack.calibration.keypoints import season_points
+
+    true = look_at([8.3, -3.5, 4.0], [8.3, 4.0, 0.0], f=640)
+    true.k1, true.k2 = -0.28, 0.07
+    known = season_points(field)
+    obs = {n: (true.project(X[None])[0]).tolist() for n, X in known.items()
+           if 0 <= true.project(X[None])[0][0] < 1280 and 0 <= true.project(X[None])[0][1] < 720}
+    cam, rms = fit_camera(obs, known, {}, (640.0, 360.0))
+    assert rms < 1.0 and cam.fold_radius() > 2.0
+    xy = np.array([[x, y] for x in np.linspace(1, 15.5, 12) for y in np.linspace(0.5, 7.5, 6)])
+    px = true.floor_to_pixel(xy)
+    inside = (px[:, 0] >= 0) & (px[:, 0] < 1280) & (px[:, 1] >= 0) & (px[:, 1] < 720)
+    assert inside.sum() > 30
+    assert np.abs(cam.pixel_to_floor(px[inside]) - xy[inside]).max() < 0.15
+
+
+class _Video:
+    duration_s = 200.0
+
+    def __init__(self, view):
+        self.view = view
+
+    def frame_at(self, t):
+        return type("F", (), {"image": self.view(t)})
+
+
+def test_a_view_that_switches_cameras_is_not_steady():
+    from frctrack.calibration.keypoints import steady_view
+
+    scenes = [cv2.resize(np.random.default_rng(i).integers(0, 255, (9, 16, 3)).astype(np.uint8), (1280, 720))
+              for i in range(40)]
+
+    def fixed(t):                           # one scene, something small driving across it
+        image = scenes[0].copy()
+        cv2.circle(image, (int(100 + 5 * t), 300), 40, (0, 0, 255), -1)
+        return image
+
+    assert steady_view(_Video(fixed), 60.0)
+    assert not steady_view(_Video(lambda t: scenes[int(t / 5) % 40]), 60.0)

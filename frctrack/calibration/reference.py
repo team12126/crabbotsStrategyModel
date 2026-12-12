@@ -45,15 +45,20 @@ def calib_dir(data: Path, event_key: str) -> Path:
 
 def save_reference(data: Path, event_key: str, name: str, image: np.ndarray, points: dict[str, list[float]],
                    known3d: dict[str, np.ndarray], region: list[list[float]] | None,
-                   lines: dict[str, list[list[float]]] | None = None, max_rms_px: float = 8.0) -> Reference:
+                   lines: dict[str, list[list[float]]] | None = None, max_rms_px: float = 8.0,
+                   fitted: tuple[Camera, float] | None = None) -> Reference:
     """`points`: named 3D point (floor landmark or tag) -> pixel; `lines`: floor line ("x=8.27") ->
-    pixels sampled along it. Fits a camera whose principal point is the view region's centre."""
+    pixels sampled along it. Fits a camera whose principal point is the view region's centre, unless `fitted`
+    gives a (camera, rms px) already fitted to the points: refitting that one from scratch can lose it."""
     lines = lines or {}
     h, w = image.shape[:2]
     region = region or [[0, 0], [w, 0], [w, h], [0, h]]
     reg = np.asarray(region, float)
     centre = tuple(((reg.min(axis=0) + reg.max(axis=0)) / 2).tolist())
-    cam, rms, dropped = fit_camera_robust(points, known3d, lines, centre, width_px=float(np.ptp(reg[:, 0])))
+    if fitted is None:
+        cam, rms, dropped = fit_camera_robust(points, known3d, lines, centre, width_px=float(np.ptp(reg[:, 0])))
+    else:
+        (cam, rms), dropped = fitted, []
     if dropped:
         points = {k: v for k, v in points.items() if k.split("_")[0] not in dropped}
     if rms > max_rms_px:

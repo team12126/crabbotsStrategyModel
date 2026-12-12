@@ -18,6 +18,7 @@ class Field:
     obstacles: dict[str, np.ndarray]
     zones: dict[str, dict[str, list[np.ndarray]]]   # alliance -> kind -> polygons
     apriltags: dict[int, list[float]]                # id -> [x, y, z, qw, qx, qy, qz]
+    blue_floor: tuple[np.ndarray, ...] = ()          # painted blue; turned 180 degrees, each is painted red
 
     @property
     def points3d(self) -> dict[str, np.ndarray]:
@@ -55,4 +56,5 @@ def load_field(config_dir: Path, year: int, rel_path: str) -> Field:
         obstacles={k: arr(v) for k, v in raw.get("obstacles", {}).items()},
         zones={a: {k: [arr(p) for p in polys] for k, polys in kinds.items()} for a, kinds in raw["zones"].items()},
         apriltags={int(k): list(map(float, v)) for k, v in raw.get("apriltags", {}).items()},
+        blue_floor=tuple(arr(p) for p in raw.get("blue_floor", [])),
     )

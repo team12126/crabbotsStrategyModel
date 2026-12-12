@@ -29,6 +29,10 @@ obstacles:
   - [12.519, 3.431]
   - [12.519, 4.638]
   - [11.312, 4.638]
+# Floor painted blue (turned by 180 degrees it is red): the ramps beside the hub. Tells the two ends apart.
+blue_floor:
+  - [[4.02, 1.5], [5.23, 1.5], [5.23, 3.2], [4.02, 3.2]]
+  - [[4.02, 4.9], [5.23, 4.9], [5.23, 6.6], [4.02, 6.6]]
 zones:
   blue:
     scoring:
