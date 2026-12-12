@@ -18,6 +18,9 @@ The full technical description: [SPEC.md](SPEC.md).
   (dashed where the position is filled in).
 - The score over time, read from the score counter in the broadcast picture.
 - Autonomous paths, heatmaps, scoring zones, interactions between robots, team profiles and rankings.
+- A 3D replay of the match on the season's real field: FIRST's field CAD (the open glTF models of the
+  [AdvantageScopeAssets](https://github.com/Mechanical-Advantage/AdvantageScopeAssets) collection, BSD-3-Clause), fetched once and
+  kept in the data folder (the installed app ships them). Without a model it draws plain shapes.
 
 ## How it works
 
@@ -51,7 +54,9 @@ Alliance API key (`TBA_API_KEY`) is needed for matches that are not already in t
 
 ## Use it
 
-The app (choose matches, process them, look at the results):
+The Windows app (choose matches or give your own videos, process them, look at the results) comes as an installer
+and a portable zip, built by `packaging/build_windows.py` (see [packaging/README-WINDOWS.txt](packaging/README-WINDOWS.txt)).
+It carries the models and the field models for 2025 and 2026 and no videos. From a checkout:
 
 ```
 python -m app

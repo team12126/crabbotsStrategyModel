@@ -32,6 +32,7 @@ header { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto 1fr
 .stage { position: relative; min-height: 0; overflow: hidden; }
 .stage canvas { display: block; width: 100%; height: 100%; }
 .overlay { position: absolute; left: 12px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100% - 24px); }
+.fnote { position: absolute; right: 12px; top: 10px; display: none; font: 12px var(--mono); color: var(--muted); pointer-events: none; }
 .hint { position: absolute; left: 12px; bottom: 8px; font: 12px var(--mono); color: var(--muted); pointer-events: none; }
 .drop { position: absolute; inset: 0; display: none; place-items: center; background: rgba(14,17,22,.85);
   border: 2px dashed var(--amber); font-size: 18px; color: var(--amber); z-index: 5; }
@@ -88,6 +89,7 @@ __THREE__
     </div>
     <div class="empty" id="empty"><div><b>Drop match recordings here</b>recording.json files from <span class="mono">runs/&lt;match&gt;/analytics/</span> (and profiles.json),<br>or use <i>Open files</i> / <i>Open folder</i> below.</div></div>
     <div class="drop" id="drop">Drop recording.json files</div>
+    <div class="fnote" id="fnote"></div>
     <div class="hint">drag: orbit · right-drag: pan · scroll: zoom · space: play · ←/→: ±5 s</div>
   </div>
   <aside>
@@ -112,6 +114,7 @@ __THREE__
       <button class="ctl" id="t-trails" aria-pressed="true">Trails</button>
       <button class="ctl" id="t-roles" aria-pressed="true">Roles</button>
       <button class="ctl" id="t-events" aria-pressed="true">Contacts</button>
+      <button class="ctl" id="t-pieces" aria-pressed="false" hidden title="The game pieces where the field model has them at the start of a match (they move during the match; they are not tracked)">Start pieces</button>
     </div>
   </footer>
 </div>
@@ -137,30 +140,103 @@ function resize() { const w = stage.clientWidth, h = stage.clientHeight; rendere
 new ResizeObserver(resize).observe(stage);
 const lam = (c, o = 1) => new THREE.MeshLambertMaterial({ color: c, transparent: o < 1, opacity: o, depthWrite: o >= 1 });
 
-let fieldGroup = null;
+let fieldGroup = null, piecesGroup = null, fieldToken = 0, fieldKind = "";
+// The real field: the season's CAD model (glTF, fetched once from the server), stood up with the rotations its own
+// config gives, centred on the field and merged into a few dozen meshes (it has thousands of parts) with plain lit
+// materials, so that it matches the rest of the scene and stays smooth on any graphics chip.
+const modelCache = {};
+function loadModel(base, L, W, turn) {
+  return modelCache[base] || (modelCache[base] = (async () => {
+    const cr = await fetch(base + "config.json"); if (!cr.ok) throw new Error("no model for this season");
+    const cfg = await cr.json();
+    const gltf = await new Promise((ok, no) => new THREE.GLTFLoader().load(base + "model.glb", ok, undefined, () => no(new Error("model.glb did not load"))));
+    const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }, q = new THREE.Quaternion();
+    for (const r of cfg.rotations || []) q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...AX[r.axis]), r.degrees * Math.PI / 180));
+    q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (turn || 0) * Math.PI / 180));
+    const root = gltf.scene; root.quaternion.copy(q); root.position.set(L / 2, W / 2, 0); root.updateMatrixWorld(true);
+    const names = new Set((cfg.gamePieces || []).flatMap(p => p.stagedObjects || []).map(n => THREE.PropertyBinding.sanitizeNodeName(n)));
+    return { field: bake(root, names, false), pieces: bake(root, names, true), hasPieces: names.size > 0 };
+  })().catch(e => { delete modelCache[base]; throw e; }));
+}
+function plain(m) {            // a lit material with the same look under this page's plain (non colour-managed) output
+  const n = new THREE.MeshLambertMaterial({ name: m.name, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, vertexColors: !!m.vertexColors });
+  if (m.color) n.color.copy(m.color).convertLinearToSRGB().multiplyScalar(0.62);   // the scene's lights are set for flat colours: this keeps the floor dark and the whites white
+  if (m.map) { n.map = m.map; n.map.encoding = THREE.LinearEncoding; n.map.needsUpdate = true; }
+  if (m.emissive) n.emissive.copy(m.emissive).convertLinearToSRGB();
+  if (m.emissiveMap) { n.emissiveMap = m.emissiveMap; n.emissiveMap.encoding = THREE.LinearEncoding; n.emissiveMap.needsUpdate = true; }
+  n.depthWrite = !n.transparent || n.alphaTest > 0; return n;
+}
+function bake(root, pieceNames, wantPieces) {
+  const out = new THREE.Group(), buckets = new Map(), mats = new Map();
+  root.traverse(o => {
+    if (!o.isMesh || !o.geometry || Array.isArray(o.material)) return;
+    let piece = false; for (let a = o; a; a = a.parent) if (pieceNames.has(a.name)) { piece = true; break; }
+    if (piece !== wantPieces) return;
+    const src = o.geometry, geo = new THREE.BufferGeometry();
+    for (const k of ["position", "normal", "uv"]) if (src.attributes[k]) geo.setAttribute(k, src.attributes[k].clone());
+    if (src.index) geo.setIndex(src.index.clone());
+    geo.applyMatrix4(o.matrixWorld);
+    if (o.matrixWorld.determinant() < 0) {       // a mirrored part: turn its triangles the right way round again
+      const ix = geo.index ? geo.index.array.slice() : Uint32Array.from({ length: geo.attributes.position.count }, (_, i) => i);
+      for (let i = 0; i + 2 < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
+      geo.setIndex(new THREE.BufferAttribute(ix, 1));
+    }
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    const m = o.material; if (!mats.has(m.uuid)) mats.set(m.uuid, plain(m));
+    const key = m.uuid + "|" + !!geo.attributes.uv + "|" + !!geo.index;
+    if (!buckets.has(key)) buckets.set(key, { mat: mats.get(m.uuid), list: [] });
+    buckets.get(key).list.push(geo);
+  });
+  for (const { mat, list } of buckets.values()) {
+    const merged = THREE.BufferGeometryUtils.mergeBufferGeometries(list, false);
+    if (merged) out.add(new THREE.Mesh(merged, mat)); else for (const g of list) out.add(new THREE.Mesh(g, mat));
+  }
+  return out;
+}
+function simpleField(g, F) {
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const byMat = {};
+  for (const b of F.boxes) { const k = b[10] + "/" + b[11]; (byMat[k] = byMat[k] || []).push(b); }
+  for (const [k, list] of Object.entries(byMat)) {
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lam(list[0][10], list[0][11]), list.length);
+    list.forEach((b, j) => { Q.set(b[7], b[8], b[9], b[6]).normalize(); M.compose(P.set(b[0], b[1], b[2]), Q, S.set(2 * b[3], 2 * b[4], 2 * b[5])); im.setMatrixAt(j, M); });
+    g.add(im);
+  }
+  for (const c of F.caps || []) {
+    const a = new THREE.Vector3(c[0], c[1], c[2]), b = new THREE.Vector3(c[3], c[4], c[5]), d = b.clone().sub(a), len = d.length();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(c[6], c[6], Math.max(len, 1e-4), 8), lam(c[7], c[8]));
+    m.position.copy(a.clone().add(b).multiplyScalar(0.5)); m.quaternion.setFromUnitVectors(up, len > 1e-6 ? d.normalize() : up); g.add(m);
+  }
+}
+function fieldNote(text) { const n = $("fnote"); n.textContent = text || ""; n.style.display = text ? "block" : "none"; }
 function buildField(rec) {
   if (fieldGroup) scene.remove(fieldGroup);
+  piecesGroup = null; fieldKind = ""; $("t-pieces").hidden = true; const token = ++fieldToken;
   const g = new THREE.Group(), F = FIELDS[rec.field.season], L = rec.field.length, W = rec.field.width;
   const carpet = new THREE.Mesh(new THREE.PlaneGeometry(L + 3, W + 3), lam(0x3a3f47)); carpet.position.set(L / 2, W / 2, -0.003); g.add(carpet);
+  const marks = [];
   const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(L, W)), new THREE.LineBasicMaterial({ color: 0x6b7380 }));
-  edge.position.set(L / 2, W / 2, 0.001); g.add(edge);
+  edge.position.set(L / 2, W / 2, 0.001); marks.push(edge);
   const mid = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(L / 2, 0, 0.002), new THREE.Vector3(L / 2, W, 0.002)]), new THREE.LineBasicMaterial({ color: 0x8b949e }));
-  g.add(mid);
-  if (F) {
-    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const byMat = {};
-    for (const b of F.boxes) { const k = b[10] + "/" + b[11]; (byMat[k] = byMat[k] || []).push(b); }
-    for (const [k, list] of Object.entries(byMat)) {
-      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), lam(list[0][10], list[0][11]), list.length);
-      list.forEach((b, j) => { Q.set(b[7], b[8], b[9], b[6]).normalize(); M.compose(P.set(b[0], b[1], b[2]), Q, S.set(2 * b[3], 2 * b[4], 2 * b[5])); im.setMatrixAt(j, M); });
-      g.add(im);
-    }
-    for (const c of F.caps || []) {
-      const a = new THREE.Vector3(c[0], c[1], c[2]), b = new THREE.Vector3(c[3], c[4], c[5]), d = b.clone().sub(a), len = d.length();
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(c[6], c[6], Math.max(len, 1e-4), 8), lam(c[7], c[8]));
-      m.position.copy(a.clone().add(b).multiplyScalar(0.5)); m.quaternion.setFromUnitVectors(up, len > 1e-6 ? d.normalize() : up); g.add(m);
-    }
-  }
+  marks.push(mid); for (const m of marks) g.add(m);
+  fieldNote("");
+  if (F && F.model) {
+    fieldKind = "loading"; fieldNote("Loading the field model…");
+    loadModel(F.model, L, W, F.turn).then(m => {
+      if (token !== fieldToken) return;                              // another match was opened meanwhile
+      for (const x of marks) g.remove(x);
+      carpet.material.color.setHex(0x16191e);                         // the model has its own floor; this is only the ground around it
+      g.add(m.field); piecesGroup = m.pieces; g.add(m.pieces); m.pieces.visible = opts.pieces;
+      $("t-pieces").hidden = !m.hasPieces; fieldKind = "cad"; fieldNote("");
+      const box = new THREE.Box3().setFromObject(m.field);          // for checking the placement
+      document.documentElement.dataset.fieldBox = [...box.min.toArray(), ...box.max.toArray()].map(v => v.toFixed(2)).join(",");
+      if (tab === "info") renderPanel();
+    }).catch(e => {
+      if (token !== fieldToken) return;
+      console.warn("field model:", e); fieldKind = "simple"; fieldNote("Simple field shapes (the field model could not be loaded)");
+      if (F) simpleField(g, F); if (tab === "info") renderPanel();
+    });
+  } else if (F) { simpleField(g, F); fieldKind = "simple"; }
   scene.add(g); fieldGroup = g;
 }
 
@@ -206,7 +282,7 @@ function pulse() { const m = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.3, 32
 // ---------- state ----------
 const recs = [];            // {name, rec | null, url}
 let R = null, robots = [], tNow = 0, playing = false, follow = -1, tab = "robots";
-const opts = { trails: true, roles: true, events: true };
+const opts = { trails: true, roles: true, events: true, pieces: false };
 const $ = id => document.getElementById(id);
 
 function addRecording(rec, name, url) {
@@ -291,8 +367,8 @@ function seek(t) {
 }
 function setCam(k) {
   if (!R) return; const L = R.field.length, W = R.field.width;
-  const v = { over: [[L / 2, W / 2 - 0.01, 17], [L / 2, W / 2, 0]], blue: [[-3, W / 2, 4], [L * 0.35, W / 2, 0]],
-              red: [[L + 3, W / 2, 4], [L * 0.65, W / 2, 0]], broadcast: [[L / 2, -7.5, 6.5], [L / 2, W / 2, 0]] }[k];
+  const v = { over: [[L / 2, W / 2 - 0.01, 17], [L / 2, W / 2, 0]], blue: [[-5, W / 2, 6.5], [L * 0.4, W / 2, 0]],
+              red: [[L + 5, W / 2, 6.5], [L * 0.6, W / 2, 0]], broadcast: [[L / 2, -7.5, 6.5], [L / 2, W / 2, 0]] }[k];
   camera.position.set(...v[0]); controls.target.set(...v[1]); controls.update();
 }
 
@@ -394,7 +470,7 @@ function renderPanel() {
         ${["total", "auto", "teleop", "fouls", "rp"].map(k => `<tr><td>${k}</td><td style="text-align:right;color:#4c8dff">${f.blue[k] ?? "–"}</td><td style="text-align:right;color:#ff5a5a">${f.red[k] ?? "–"}</td></tr>`).join("")}</table>
         <p class="muted">Final score from The Blue Alliance.</p>` : ""}
       <p class="muted">Robot positions tracked from the match video by frctrack (calibrated broadcast camera). Team numbers are read from bumpers ('?' = not identified yet). Robot orientation is not tracked. Rings show each robot's role (offensive, defensive, support, idle); orange pulses are contacts between opposing robots.</p>
-      <p class="muted mono">${R.n} samples at ${R.hz} Hz · field ${R.field.season}${FIELDS[R.field.season] ? "" : " (outline only)"}</p>`;
+      <p class="muted mono">${R.n} samples at ${R.hz} Hz · field ${R.field.season}${fieldKind === "cad" ? " (CAD model)" : FIELDS[R.field.season] ? " (simple shapes)" : " (outline only)"}</p>`;
   }
 }
 function setFollow(k) { follow = k; const b = $("follow"); b.setAttribute("aria-pressed", follow >= 0);
@@ -405,6 +481,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { tab =
 // ---------- controls ----------
 document.querySelectorAll("[data-cam]").forEach(b => b.onclick = () => { setFollow(-1); setCam(b.dataset.cam); });
 $("follow").onclick = () => { if (R) setFollow(follow + 1 < robots.length ? follow + 1 : -1); };   // cycle robots, then off
+$("t-pieces").onclick = e => { opts.pieces = !opts.pieces; e.target.setAttribute("aria-pressed", opts.pieces); if (piecesGroup) piecesGroup.visible = opts.pieces; };
 for (const k of ["trails", "roles", "events"]) $("t-" + k).onclick = e => { opts[k] = !opts[k]; e.target.setAttribute("aria-pressed", opts[k]); seek(tNow); };
 function setPlay(p) { playing = p && !!R; $("play").textContent = playing ? "Pause" : "Play"; $("play").setAttribute("aria-pressed", playing); }
 $("play").onclick = () => { if (R && tNow >= R.T) seek(0); setPlay(!playing); };

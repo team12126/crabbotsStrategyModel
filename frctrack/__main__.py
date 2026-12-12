@@ -912,7 +912,8 @@ def _viewer_page(cfg, args, recordings=None, server=False) -> str:
     from frctrack.output.viewer import field_models, page
 
     fields = {y: _field(args, y) for y, sc in _seasons(args).items() if sc.field}
-    return page(field_models(fields, cfg.paths.brain), cfg.data / ".cache" / "web", recordings, server)
+    models = field_models(fields, cfg.paths.brain, "/field/" if server else None)
+    return page(models, cfg.data / ".cache" / "web", recordings, server)
 
 
 def cmd_viewer(args) -> None:
@@ -931,7 +932,8 @@ def cmd_serve(args) -> None:
     from frctrack.output.viewer import serve
 
     cfg = _setup(args)
-    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser, cfg.data / "profiles.json")
+    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser, cfg.data / "profiles.json",
+          cfg.data / ".cache" / "web")
 
 
 def cmd_recordings(args) -> None:

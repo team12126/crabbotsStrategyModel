@@ -127,12 +127,199 @@ def test_own_video_job_steps(tmp_path):
     from app.jobs import Job, Jobs, failure_reason
 
     jobs = Jobs.__new__(Jobs)
-    jobs.lib = SimpleNamespace(run_dir=lambda m: tmp_path / m, calibrated=lambda e: True)
+    jobs.lib = SimpleNamespace(run_dir=lambda m: tmp_path / m, calibrated=lambda e: True,
+                               cfg=SimpleNamespace(calibration=SimpleNamespace(keypoints="v3b")))
     job = Job(1, "2026test_qm1", False, True, source="C:/x.mov", start_s=12.0)
     assert jobs._commands(job, "add")[0][1] == ["add-video", "--match", "2026test_qm1", "--video", "C:/x.mov"]
     camera = jobs._commands(job, "camera")[0][1]
     assert camera[camera.index("--t") + 1] == "65"            # well into the match that starts at 12 s
+    assert camera[camera.index("--keypoints") + 1] == "v3b"   # the camera model comes from the config
     track = jobs._commands(job, "track")[0][1]
     assert track[track.index("--match-start-s") + 1] == "12"
     assert "--match-start-s" not in jobs._commands(Job(2, "2026test_qm1", False, True), "track")[0][1]
     assert "enter when the match starts" in failure_reason("SystemExit: cannot read the match clock (x)", "track")
+
+
+# ---- the home page, search, health, settings, first start --------------------------------------------------------
+def _library(tmp_path, matches=("2026test_qm1", "2026test_qm2")):
+    """A library over a folder with two finished matches and a small event list."""
+    import sqlite3
+
+    field = load_field(Path(__file__).resolve().parents[1] / "config" / "fields", 2026, "2026.yaml")
+    con = sqlite3.connect(tmp_path / "manifest.db")
+    con.execute("CREATE TABLE events(event_key TEXT PRIMARY KEY, year INT, name TEXT, start_date TEXT)")
+    con.execute("CREATE TABLE matches(match_key TEXT PRIMARY KEY, event_key TEXT, comp_level TEXT, set_number INT, "
+                "match_number INT, red_teams TEXT, blue_teams TEXT, video_id TEXT)")
+    con.execute("INSERT INTO events VALUES ('2026test', 2026, 'Test Regional', '2026-03-01')")
+    for i in range(1, 5):
+        con.execute("INSERT INTO matches VALUES (?, '2026test', 'qm', 1, ?, '[111,2,3]', '[4,5,6]', 'vid')", (f"2026test_qm{i}", i))
+    con.commit()
+    con.close()
+    t = np.arange(0, 60, 0.1)
+    for n, key in enumerate(matches):
+        run = tmp_path / key
+        run.mkdir(parents=True)
+        pd.DataFrame({"frame": np.arange(len(t)), "match_time_s": t, "team": 111, "alliance": "red",
+                      "x_m": 13.0 + np.sin(t), "y_m": 2.0, "pos_source": 0}).to_parquet(run / "tracks.parquet")
+        (run / "run_meta.json").write_text(json.dumps({"space": "field", "schedule": {"red": [111, 2, 3], "blue": [4, 5, 6]},
+                                                       "clock": {"auto_s": 20.0}, "calibrated_frac": (0.95, 0.65)[n]}))
+    lib = Library.__new__(Library)
+    lib.runs, lib.fields, lib._cache, lib.auto_s, lib.data, lib.root = tmp_path, {2026: field}, {}, {2026: 20.0}, tmp_path, tmp_path
+    return lib
+
+
+def test_home_page_numbers_per_event_and_per_match(tmp_path):
+    lib = _library(tmp_path)
+    o = lib.overview()
+    assert (o["matches"], o["events"], o["teams"], o["seasons"]) == (2, 1, 6, [2026])
+    (e,) = o["event_list"]
+    assert (e["key"], e["name"], e["processed"], e["total"], e["camera_ready"]) == ("2026test", "Test Regional", 2, 4, False)
+    assert e["placed"] == 0.8                                  # the mean of 0.95 and 0.65
+    q = {x["key"]: x for x in lib.quality()}
+    assert q["2026test_qm1"]["followed"] == round(1 / 6, 3)    # one of six robots followed all the time; none of the others
+    assert q["2026test_qm2"]["placed"] == 0.65 and not q["2026test_qm1"]["score_read"]
+
+
+def test_home_page_still_works_without_an_event_list(tmp_path):
+    lib = _library(tmp_path)
+    (tmp_path / "manifest.db").unlink()
+    (e,) = lib.overview()["event_list"]
+    assert e["name"] == "2026test" and e["total"] is None      # shown by its code, no figure made up
+    assert lib.search("test")["events"] == []
+
+
+def test_search_finds_teams_matches_and_events(tmp_path):
+    lib = _library(tmp_path)
+    r = lib.search("11")
+    assert [(t["team"], t["season"], t["matches"]) for t in r["teams"]] == [(111, 2026, 2)]
+    assert [m["key"] for m in lib.search("qual 2")["matches"]] == ["2026test_qm2"]
+    assert [e["key"] for e in lib.search("regional")["events"]] == ["2026test"]
+    assert lib.search("  ") == {"teams": [], "matches": [], "events": []}
+    assert lib.search("zzz") == {"teams": [], "matches": [], "events": []}
+
+
+def test_health_names_what_is_missing(tmp_path):
+    from types import SimpleNamespace as NS
+
+    from app import health
+
+    cfg = NS(detection=NS(weights="vH2+vA0", person_model="person/best.pt"), calibration=NS(keypoints="v3b"),
+             identity=NS(ocr_model="v6", appearance_model="v2"))
+    lib = NS(data=tmp_path, cfg=cfg)
+    for rel in ("detector/vH2/best.pt", "detector/vA0/best.pt", "person/best.pt", "keypoints/v3b/best.pt", "appearance/v2/best.pt"):
+        f = tmp_path / "models" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x")
+    got = {c["id"]: c for c in health.checks(lib, "RTX 5080")}
+    assert got["detector-vH2"]["ok"] and got["camera-model"]["ok"] and got["gpu"]["detail"] == "RTX 5080"
+    assert not got["bumper-reader"]["ok"] and got["bumper-reader"]["level"] == "needed"
+    assert not got["manifest"]["ok"] and got["manifest"]["level"] == "advised"
+    (tmp_path / "models" / "ocr" / "v6").mkdir(parents=True)
+    (tmp_path / "models" / "ocr" / "v6" / "model.safetensors").write_bytes(b"x")
+    assert {c["id"]: c for c in health.checks(lib, "")}["bumper-reader"]["ok"]
+    assert not {c["id"]: c for c in health.checks(lib, "")}["gpu"]["ok"]
+
+
+def test_settings_are_kept_in_the_data_folder_and_the_key_is_never_shown(tmp_path, monkeypatch):
+    from app import settings
+
+    monkeypatch.delenv("TBA_API_KEY", raising=False)
+    assert settings.load(tmp_path) == {} and settings.tba_key(tmp_path) == ""
+    settings.save(tmp_path, tba_key="abcdefghijklmnopqrstuvwx")
+    assert settings.tba_key(tmp_path) == "abcdefghijklmnopqrstuvwx"
+    assert settings.mask("abcdefghijklmnopqrstuvwx") == "…uvwx" and "abcdefgh" not in settings.mask("abcdefghijklmnopqrstuvwx")
+    settings.save(tmp_path, tba_key=None)
+    assert settings.load(tmp_path) == {}
+    monkeypatch.delenv("SCOUT_LAUNCHER_FILE", raising=False)
+    with pytest.raises(ValueError):                           # a development checkout takes its folder from config.yaml
+        settings.set_data_folder(str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("SCOUT_LAUNCHER_FILE", str(tmp_path / "launcher" / "location.json"))
+    assert settings.set_data_folder(str(tmp_path / "elsewhere")) == tmp_path / "elsewhere"
+    assert json.loads((tmp_path / "launcher" / "location.json").read_text()) == {"data": str(tmp_path / "elsewhere")}
+    with pytest.raises(ValueError):
+        settings.set_data_folder("relative/path")
+
+
+def test_first_start_copies_the_models_in_once(tmp_path):
+    from app.seed import Seeder, pending
+
+    root, data = tmp_path / "program", tmp_path / "data"
+    (root / "seed" / "models" / "ocr" / "v6").mkdir(parents=True)
+    (root / "seed" / "models" / "ocr" / "v6" / "model.safetensors").write_bytes(b"x" * 3000)
+    (root / "seed" / "manifest.db").write_bytes(b"db")
+    assert pending(tmp_path / "nothing", data) == []          # a development checkout has no seed
+    s = Seeder(root, data)
+    assert not s.finished and s.total == 3002
+    s.start()
+    s._thread.join(5)
+    assert s.state()["done"] and s.state()["share"] == 1.0 and (data / "manifest.db").read_bytes() == b"db"
+    assert (data / "models" / "ocr" / "v6" / "model.safetensors").stat().st_size == 3000
+    assert Seeder(root, data).finished                        # the second start has nothing left to copy
+    (data / "models" / "ocr" / "v6" / "model.safetensors").write_bytes(b"torn")     # a half-copied file is copied again
+    assert [d.name for _, d, _ in pending(root, data)] == ["model.safetensors"]
+    (data / "manifest.db").write_bytes(b"changed by a download")    # ... but never the event list the program has changed
+    assert [d.name for _, d, _ in pending(root, data)] == ["model.safetensors"]
+
+
+def test_server_answers_the_new_screens_and_refuses_odd_asset_names(tmp_path):
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from app.server import make_server
+
+    lib = _library(tmp_path)
+    server = make_server(lib, jobs=None, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        def get(path):
+            with urllib.request.urlopen(base + path, timeout=10) as r:
+                return r.status, r.headers.get("Content-Type"), r.read()
+
+        assert json.loads(get("/api/setup")[2])["done"] is True
+        assert json.loads(get("/api/search?q=111")[2])["teams"][0]["team"] == 111
+        assert len(json.loads(get("/api/quality")[2])) == 2
+        status, kind, body = get("/assets/brand.png")
+        assert (status, kind) == (200, "image/png") and body[:4] == b"\x89PNG"
+        assert get("/assets/mark.png")[0] == 200
+        assert b"Crabbots Scout" in get("/")[2]
+        for bad in ("/assets/../server.py", "/assets/nothing.svg", "/assets/%2e%2e/ui.html"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                get(bad)
+            assert e.value.code == 404
+    finally:
+        server.shutdown()
+
+
+def test_the_logo_file_becomes_the_sidebar_logo_the_crab_and_the_icon(tmp_path):
+    """A logo on a white ground, as it is handed over: the ground goes transparent, the eyes stay white, the crab is cut out."""
+    import importlib.util
+
+    from PIL import Image
+
+    spec = importlib.util.spec_from_file_location("make_icon", Path(__file__).resolve().parents[1] / "scripts" / "make_icon.py")
+    make_icon = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make_icon)
+    logo = Image.new("RGB", (480, 80), "white")
+    crab = make_icon.drawn_picture(70)
+    logo.paste(crab, (10, 5), crab)
+    for i in range(4):                                         # four "letters" to the right of the crab
+        letter = Image.new("RGB", (30, 40), make_icon.ORANGE)
+        logo.paste(letter, (120 + 60 * i, 20))
+    src = tmp_path / "logo.png"
+    logo.save(src)
+    assets = tmp_path / "assets"
+    make_icon.from_logo(src, assets, tmp_path / "icon.ico")
+    brand, mark = Image.open(assets / "brand.png"), Image.open(assets / "mark.png")
+    assert brand.mode == "RGBA" and brand.getpixel((0, 0))[3] == 0                     # the ground is gone
+    assert brand.width > 300 and brand.height < 80                                     # trimmed to the logo
+    assert mark.size == (256, 256) and mark.getpixel((0, 0))[3] == 0
+    orange = [mark.getpixel((x, y)) for x in range(0, 256, 8) for y in range(0, 256, 8) if mark.getpixel((x, y))[3] == 255]
+    assert orange and sum(1 for p in orange if p[:3] == (255, 95, 0)) > 0.5 * len(orange)
+    assert any(p[:3] == (255, 255, 255) for p in orange)                               # the eyes are still white
+    from scipy import ndimage
+    assert ndimage.label(np.asarray(mark)[..., 3] > 128)[1] <= 3                       # the crab (and its eyes), not four letters
+    assert Image.open(tmp_path / "icon.ico").size[0] >= 16
+    make_icon.from_drawing(assets, tmp_path / "icon.ico")
+    assert not (assets / "brand.png").exists() and (assets / "mark.svg").read_text().startswith("<svg")

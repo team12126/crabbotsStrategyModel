@@ -358,7 +358,82 @@ class Library:
         return {"matches": len(results), "events": len({r["event"] for r in results}),
                 "teams": len({int(t) for r in results for t in (*r["red"], *r["blue"])}),
                 "cameras": sum(self.calibrated(p.name) for p in calib.iterdir() if p.is_dir()) if calib.exists() else 0,
-                "disk_free_gb": round(usage.free / 1e9), "data": str(self.data), "recent": results[:8]}
+                "disk_free_gb": round(usage.free / 1e9), "data": str(self.data), "recent": results[:8],
+                "event_list": self.event_summaries(results), "seasons": sorted({r["season"] for r in results}, reverse=True)}
+
+    def event_summaries(self, results: list[dict]) -> list[dict]:
+        """One line per event with results: how many of its matches are done, whether its camera is set up, and
+        how much of the video the camera could be placed in. Latest first."""
+        by: dict[str, dict] = {}
+        for r in results:
+            e = by.setdefault(r["event"], {"season": r["season"], "processed": 0, "last": 0.0, "placed": []})
+            e["processed"] += 1
+            e["last"] = max(e["last"], r["when"])
+            if r["placed"] is not None:
+                e["placed"].append(r["placed"])
+        names: dict[str, dict] = {}
+        if by:
+            try:
+                marks = ",".join("?" * len(by))
+                for row in self._db("SELECT e.event_key AS key, e.name AS name, COUNT(m.match_key) AS total FROM events e "
+                                    f"LEFT JOIN matches m ON m.event_key = e.event_key WHERE e.event_key IN ({marks}) "
+                                    "GROUP BY e.event_key", list(by)):
+                    names[row["key"]] = row
+            except sqlite3.Error:                 # no event list on this computer: events are shown by their code
+                pass
+        out = [{"key": k, "season": e["season"], "name": names.get(k, {}).get("name") or k,
+                "total": names.get(k, {}).get("total") or None, "processed": e["processed"], "last": e["last"],
+                "camera_ready": self.calibrated(k),
+                "placed": round(sum(e["placed"]) / len(e["placed"]), 3) if e["placed"] else None} for k, e in by.items()]
+        return sorted(out, key=lambda e: -e["last"])
+
+    def quality(self) -> list[dict]:
+        """Per processed match: the share of robot-time that has a position (robots never followed count as zero),
+        the share of the video the camera was placed in, and whether the stream's score was read."""
+        out = []
+        for r in self.results():
+            row = {"key": r["key"], "label": r["label"], "event": r["event"], "season": r["season"],
+                   "placed": r["placed"], "followed": None, "on_field": r["on_field"],
+                   "score_read": (self.run_dir(r["key"]) / "scores.csv").exists()}
+            if r["on_field"]:
+                try:
+                    s, span = self.samples(r["key"])
+                except (OSError, ValueError, KeyError):
+                    s, span = None, 0.0
+                teams = [int(t) for t in (*r["red"], *r["blue"])]
+                if s is not None and span and teams:
+                    row["followed"] = round(float(np.mean([min(1.0, int((s["team"] == t).sum()) / HZ / span)
+                                                           for t in teams])), 3)
+            out.append(row)
+        return out
+
+    def search(self, text: str, limit: int = 6) -> dict:
+        """What a typed word could mean: teams seen in processed matches, processed matches, events."""
+        q = (text or "").strip().lower()
+        if not q:
+            return {"teams": [], "matches": [], "events": []}
+        results = self.results()
+        teams: dict[tuple[int, int], int] = {}
+        for r in results:
+            for t in (*r["red"], *r["blue"]):
+                teams[(int(t), r["season"])] = teams.get((int(t), r["season"]), 0) + 1
+        found_teams = sorted(((t, y, n) for (t, y), n in teams.items() if q.isdigit() and str(t).startswith(q)),
+                             key=lambda x: (x[0] != int(q), -x[1], x[0]))[:limit] if q.isdigit() else []
+        matches = [r for r in results if q in r["key"].lower() or q in r["label"].lower()][:limit]
+        events = []
+        if len(q) >= 3 and not q.isdigit():
+            try:
+                like = f"%{q}%"
+                events = self._db("SELECT e.event_key AS key, e.name AS name, e.year AS year FROM events e "
+                                  "JOIN matches m ON m.event_key = e.event_key WHERE (lower(e.name) LIKE ? OR e.event_key LIKE ?) "
+                                  "GROUP BY e.event_key HAVING COUNT(m.video_id) > 0 ORDER BY e.year DESC, e.start_date DESC LIMIT ?",
+                                  (like, like, limit))
+            except sqlite3.Error:
+                events = []
+        return {"teams": [{"team": t, "season": y, "matches": n} for t, y, n in found_teams],
+                "matches": [{"key": r["key"], "label": r["label"], "event": r["event"], "red": r["red"], "blue": r["blue"]}
+                            for r in matches],
+                "events": events}
 
     def teams(self, season: int) -> list[dict]:
         count: dict[int, int] = {}

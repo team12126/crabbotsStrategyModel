@@ -1,1 +1,2 @@
-"""Crabbots Scout: a desktop app around the tracker (choose matches, process them, look at the results)."""
+"""Crabbots Scout, the desktop app around the tracker."""
+__version__ = "1.0.0"

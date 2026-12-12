@@ -1,0 +1,49 @@
+Crabbots Scout {version} for Windows
+=====================================
+
+Crabbots Scout turns a match video into a scouting report: where every robot went, who played what role, the score
+as the broadcast showed it, a map and a 3D replay. It runs on your own computer; nothing is uploaded.
+
+Supported games: REEFSCAPE (2025) and REBUILT (2026).
+
+You supply the match videos. The program comes with no videos, results or example matches.
+
+
+WHAT YOU NEED
+  - Windows 10 or 11, 64-bit.
+  - An NVIDIA graphics card with a current driver (version 570 or newer) for normal speed: a match takes 12 to 20 minutes when the card is free (longer if other programs use it).
+    Without one the program still runs on the processor, but many times slower (hours per match).
+  - About 8 GB for the program, 2 GB for the models and 1 GB for each match you process.
+  - Microsoft Edge (comes with Windows) or Google Chrome: the program's window is one of them without tabs.
+  - Internet is not needed to install or to process your own videos. It is only used to download a match from YouTube
+    or to look a match up on The Blue Alliance (an optional key, set in Settings).
+
+
+INSTALL
+  Run  CrabbotsScout-{version}-Setup.exe.  The files named  CrabbotsScout-{version}-Setup-1.bin, -2.bin ...  must be in
+  the same folder as Setup.exe (they are parts of the installer; there is no administrator prompt).
+  Setup asks where to keep your data (videos, results, models). The first time the program starts it copies the models
+  into that folder, which takes a minute or two.
+
+  Windows may say "Windows protected your PC" because the installer is not signed: choose "More info", then "Run anyway".
+
+  No installer wanted? Unzip CrabbotsScout-{version}-portable.zip anywhere with room for it and start
+  "Crabbots Scout.exe". The data then stays in a folder named "data" next to the program.
+
+
+USE
+  Start "Crabbots Scout" from the Start menu or the desktop. The Home page tells you what to do first.
+  "Choose matches" lists the matches of the supported seasons; to use your own video press "Use my own video".
+  The Guide page explains every screen.
+
+
+UNINSTALL
+  Settings > Apps > Crabbots Scout. Your data folder is never removed: delete it yourself if you do not need it.
+
+
+FILES
+  Crabbots Scout.exe       starts the program
+  python\                  the program's own Python and libraries (nothing is installed into Windows)
+  tools\                   ffmpeg and deno
+  seed\                    the models, copied to your data folder once
+  LICENSES-THIRD-PARTY.txt the licences of the parts this program is built from

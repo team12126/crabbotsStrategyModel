@@ -11,25 +11,26 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from app import __version__, health, settings
 from app.jobs import NO_WINDOW, Jobs
 from app.library import EVENT_KEY, Library
 from frctrack.calibration.reference import load_references
 from frctrack.ingest.importing import SUFFIXES
-from frctrack.output import camera_check
+from frctrack.output import camera_check, fieldmodel
 
 UI = Path(__file__).with_name("ui.html")
+ASSETS = Path(__file__).with_name("assets")
+ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg"}
 
-# The 3D replay in black and white: the red alliance light, the blue alliance dark.
-REPLAY_ROBOTS = ("const COL = { red: 0xff5a5a, blue: 0x4c8dff };", "const COL = { red: 0xf4f4f4, blue: 0x4a4a4a };")
+# The 3D replay in the app's own look: black ground, hairlines, the Crabbots orange for the app's accents and the
+# same red and blue as the annotated video for the two alliances.
+REPLAY_ROBOTS = ("const COL = { red: 0xff5a5a, blue: 0x4c8dff };", "const COL = { red: 0xe62828, blue: 0x1e78e6 };")
 REPLAY_STYLE = """<style>
-html { filter: grayscale(1); }
-:root { --ground:#000; --panel:#0a0a0a; --panel2:#121212; --line:#2b2b2b; --ink:#f2f2f2; --muted:#8c8c8c;
-  --blue:#9b9b9b; --red:#ffffff; --amber:#ffffff; }
-.mono-key { position: fixed; right: 312px; top: 78px; z-index: 6; font: 11px Consolas, monospace; letter-spacing: .08em;
-  color: #cfcfcf; border: 1px solid #2b2b2b; background: #000; padding: 4px 8px; pointer-events: none; }
+:root { --ground:#000; --panel:#070707; --panel2:#111; --line:#262626; --ink:#f2f2f2; --muted:#8a8a8a;
+  --blue:#1e78e6; --red:#e62828; --amber:#ff5f00; }
 .transport #match, .transport label.ctl { display: none; }   /* the app chooses the match */
+* { border-radius: 0 !important; }                              /* square corners, like everything else here */
 </style>"""
-REPLAY_KEY = '<div class="mono-key">LIGHT = RED ALLIANCE &nbsp; DARK = BLUE ALLIANCE</div>'
 
 
 def clean(o):
@@ -53,23 +54,23 @@ def gpu_name() -> str:
 
 
 # The system's own "open file" window, in a process of its own so it cannot stall the server.
-PICKER = """
-import sys, tkinter, tkinter.filedialog
-root = tkinter.Tk()
-root.withdraw()
-root.attributes("-topmost", True)
-path = tkinter.filedialog.askopenfilename(title="Choose the match video",
-    filetypes=[("Video", " ".join("*" + s for s in sys.argv[1:])), ("All files", "*.*")])
-sys.stdout.buffer.write(path.encode("utf-8"))
+PICKER = r"""
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false; Opacity = 0}
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Title = 'Choose the match video'
+$d.Filter = 'Video|' + $env:SCOUT_SUFFIXES + '|All files|*.*'
+$f.Show(); $f.Activate()
+if ($d.ShowDialog($f) -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write($d.FileName) }
+$f.Close()
 """
 
 
 def pick_file() -> str:
-    python = Path(sys.executable)
-    if python.name.lower() == "pythonw.exe":
-        python = python.with_name("python.exe")
-    out = subprocess.run([str(python), "-c", PICKER, *SUFFIXES], capture_output=True, creationflags=NO_WINDOW)
-    return out.stdout.decode("utf-8", errors="replace")
+    env = {**os.environ, "SCOUT_SUFFIXES": ";".join("*" + s for s in SUFFIXES)}
+    out = subprocess.run(["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", PICKER],
+                         capture_output=True, creationflags=NO_WINDOW, env=env)
+    return out.stdout.decode("utf-8", errors="replace").strip()
 
 
 def start_seconds(text: str) -> float | None:
@@ -99,10 +100,8 @@ def replay_page(lib: Library, key: str) -> str:
 
     rec = corrections.apply_recording(recording.load(lib.run_dir(key) / "analytics" / "recording.json"),
                                       corrections.load(lib.run_dir(key)))
-    html = page(field_models(lib.fields, lib.cfg.paths.brain), lib.data / ".cache" / "web", [rec], False)
-    html = html.replace(*REPLAY_ROBOTS).replace("</head>", REPLAY_STYLE + "</head>", 1)
-    i = html.rfind("</body>")
-    return html[:i] + REPLAY_KEY + html[i:]
+    html = page(field_models(lib.fields, lib.cfg.paths.brain, "/field/"), lib.data / ".cache" / "web", [rec], False)
+    return html.replace(*REPLAY_ROBOTS).replace("</head>", REPLAY_STYLE + "</head>", 1)
 
 
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
@@ -127,12 +126,34 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
+def settings_view(lib: Library) -> dict:
+    key = settings.tba_key(lib.data)
+    return {"version": __version__, "data": str(lib.data), "runs": str(lib.runs), "tba_key": settings.mask(key),
+            "tba_from_app": bool(settings.load(lib.data).get("tba_key")), "can_move_data": settings.launcher_file() is not None,
+            "seasons": lib.seasons(), "program": str(lib.root)}
+
+
+OPENABLE = {"data": lambda lib: lib.data, "runs": lambda lib: lib.runs, "exports": lambda lib: lib.data / "exports",
+            "logs": lambda lib: lib.data / "app" / "logs", "program": lambda lib: lib.root}
+
+
+def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> ThreadingHTTPServer:
     gpu = gpu_name()
 
     def get(path: str, q: dict):
+        if path == "/api/setup":
+            return seeder.state() if seeder else {"done": True, "error": "", "share": 1.0}
         if path == "/api/overview":
-            return {**lib.overview(), "gpu": gpu}
+            return {**lib.overview(), "gpu": gpu, "version": __version__}
+        if path == "/api/health":
+            checks = health.checks(lib, gpu)
+            return {"checks": checks, "ready": all(c["ok"] for c in checks if c["level"] == "needed")}
+        if path == "/api/quality":
+            return lib.quality()
+        if path == "/api/search":
+            return lib.search(q.get("q", ""))
+        if path == "/api/settings":
+            return settings_view(lib)
         if path == "/api/seasons":
             return lib.seasons()
         if path == "/api/events":
@@ -183,6 +204,23 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
                                      start_seconds(body.get("to", "")))}
         if path == "/api/unfix":
             return {"fixes": lib.unfix(body["key"], int(body["index"]))}
+        if path == "/api/settings":
+            if "tba_key" in body:
+                key = str(body["tba_key"] or "").strip()
+                if key and not re.fullmatch(r"[A-Za-z0-9]{20,80}", key):
+                    raise ValueError("That does not look like a Blue Alliance key: it is about 64 letters and numbers.")
+                settings.save(lib.data, tba_key=key or None)
+            if "data_dir" in body:
+                settings.set_data_folder(str(body["data_dir"]))
+            return settings_view(lib)
+        if path == "/api/open":
+            where = OPENABLE.get(body.get("what"))
+            if where is None:
+                raise ValueError("not a folder the app opens")
+            folder = where(lib)
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(folder)                     # noqa: S606  (one of the app's own folders, in Explorer)
+            return {}
         if path == "/api/cancel":
             jobs.cancel(int(body["id"]))
             return {}
@@ -273,6 +311,12 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
             try:
                 if url.path == "/":
                     self._send(200, UI.read_bytes(), "text/html; charset=utf-8")
+                elif url.path.startswith("/assets/"):
+                    f = ASSETS / url.path[len("/assets/"):]
+                    if f.parent == ASSETS and f.is_file() and f.suffix in ASSET_TYPES:
+                        self._send(200, f.read_bytes(), ASSET_TYPES[f.suffix])
+                    else:
+                        self._send(404, b"no such file", "text/plain")
                 elif url.path == "/video":
                     f = lib.run_dir(q.get("key", "")) / "annotated.mp4"
                     if f.exists():
@@ -286,6 +330,13 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
                         self._send(200, camera_check.jpeg(lib.run_dir(key), lib.fields[int(key[:4])], views), "image/jpeg")
                     except (OSError, KeyError, ValueError) as e:
                         self._send(404, str(e).encode("utf-8"), "text/plain; charset=utf-8")
+                elif url.path.startswith("/field/"):         # the real field models of the 3D replay (fetched once)
+                    year, _, name = url.path[len("/field/"):].partition("/")
+                    f = fieldmodel.path_for(lib.data / ".cache" / "web", int(year), name) if year.isdigit() else None
+                    if f is not None:
+                        self._send(200, f.read_bytes(), fieldmodel.TYPES[name])
+                    else:
+                        self._send(404, b"no such field model", "text/plain")
                 elif url.path == "/replay":
                     try:
                         page = replay_page(lib, q.get("key", ""))

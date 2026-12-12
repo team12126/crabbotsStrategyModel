@@ -1,9 +1,10 @@
 """The match visualizer: one HTML page (viewer.html) that plays recording.json files (output/recording.py).
 
-The page carries the field models (2025: brAIn's CAD-fitted REEFSCAPE primitives when `paths.brain` is set;
-seasons with a field config: boxes for walls, obstacles, zones and AprilTag structures) and three.js
-inlined, so it works offline. `frctrack viewer` writes it as a standalone file (recordings are dropped in or
-opened); `frctrack serve` serves it with every run's recording listed.
+The page carries three.js inlined, so it works offline, and a simple field (boxes for walls, obstacles, zones and AprilTag
+structures; for 2025 brAIn's CAD-fitted primitives when `paths.brain` is set). Where the page is served it also loads the
+season's real field model (output/fieldmodel.py) from /field/<year>/ and draws that instead. `frctrack viewer` writes the
+page as a standalone file (recordings are dropped in or opened; simple field only); `frctrack serve` serves it with every
+run's recording listed.
 """
 from __future__ import annotations
 
@@ -18,10 +19,13 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from frctrack.calibration.field import Field
+from frctrack.output import fieldmodel
 
 log = logging.getLogger(__name__)
 THREE_JS = [("three-r128.min.js", "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"),
-            ("OrbitControls-r128.js", "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js")]
+            ("OrbitControls-r128.js", "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"),
+            ("GLTFLoader-r128.js", "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"),
+            ("BufferGeometryUtils-r128.js", "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/BufferGeometryUtils.js")]
 RED, BLUE, GREY = 0xFF5A5A, 0x4C8DFF, 0x9AA3AE
 
 
@@ -82,11 +86,16 @@ def config_field(field: Field) -> dict:
     return {"boxes": b, "caps": [], "source": "frctrack field config (approximate)"}
 
 
-def field_models(fields: dict[int, Field], brain: Path | None) -> dict:
+def field_models(fields: dict[int, Field], brain: Path | None, model_url: str | None = None) -> dict:
+    """Per season the simple field; with `model_url` (where the server hands out /field/<year>/...) also the address of
+    the season's real model, which the page fetches and prefers."""
     out = {}
     for year, f in fields.items():
         cad = brain_2025(brain) if brain is not None and year == 2025 else None
         out[str(year)] = cad or config_field(f)
+        if model_url and year in fieldmodel.MODELS:
+            out[str(year)]["model"] = f"{model_url}{year}/"
+            out[str(year)]["turn"] = fieldmodel.TURN
     return out
 
 
@@ -113,9 +122,11 @@ def page(models: dict, cache: Path, recordings: list[dict] | None = None, server
             .replace("__RECORDINGS__", dump(recordings or [])).replace("__SERVER__", "true" if server else "false"))
 
 
-def serve(html: str, runs: Path, port: int = 8765, open_browser: bool = True, profiles: Path | None = None) -> None:
+def serve(html: str, runs: Path, port: int = 8765, open_browser: bool = True, profiles: Path | None = None,
+          cache: Path | None = None) -> None:
     """http://localhost:port/ -> the viewer; api/recordings lists runs/<match>/analytics/recording.json;
-    api/profiles serves the team profiles (frctrack profiles)."""
+    api/profiles serves the team profiles (frctrack profiles); field/<year>/ the real field models (fetched into `cache`
+    the first time a season is asked for)."""
     import webbrowser
 
     body = html.encode("utf-8")
@@ -133,6 +144,13 @@ def serve(html: str, runs: Path, port: int = 8765, open_browser: bool = True, pr
                     self.send_error(404)
                     return
                 self._send(profiles.read_bytes(), "application/json")
+            elif self.path.startswith("/field/") and cache is not None:
+                year, _, name = self.path[7:].split("?")[0].partition("/")
+                f = fieldmodel.path_for(cache, int(year), name) if year.isdigit() else None
+                if f is None:
+                    self.send_error(404)
+                    return
+                self._send(f.read_bytes(), fieldmodel.TYPES[name])
             elif self.path.startswith("/rec/"):
                 f = runs / self.path[5:].split("?")[0] / "analytics" / "recording.json"
                 if f.parent.parent.parent != runs or not f.exists():

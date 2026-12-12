@@ -1,0 +1,57 @@
+Crabbots Scout: parts it is built from, and their licences
+==========================================================
+
+This program is assembled from open-source components and a few redistributed tools. Each Python package keeps its own
+licence text in its folder in  python\Lib\site-packages\<package>-<version>.dist-info\ . The ones below need a word.
+
+Robot and camera models
+  Ultralytics YOLO (the "ultralytics" package, which runs the robot detector, the spectator filter, the camera
+  keypoint model and the appearance model): GNU Affero General Public License v3.0 (AGPL-3.0).
+  Source and licence: https://github.com/ultralytics/ultralytics . Passing this program on to other people means
+  passing on its source code too (AGPL-3.0, section 13), or holding an Ultralytics enterprise licence.
+
+Video tools (folder tools\)
+  ffmpeg and ffprobe: a "full" Windows build of FFmpeg, licensed GNU General Public License v3 (see
+  tools\ffmpeg-LICENSE.txt and tools\ffmpeg-README.txt). Source code and the build's configuration:
+  https://ffmpeg.org/ and https://www.gyan.dev/ffmpeg/builds/ .
+  deno (lets yt-dlp read YouTube's pages): MIT licence, https://deno.com/ .
+  yt-dlp (python package): The Unlicense, https://github.com/yt-dlp/yt-dlp .
+
+Machine learning libraries
+  PyTorch and torchvision (with the NVIDIA CUDA and cuDNN runtime libraries they carry): BSD-3-Clause; the NVIDIA
+  libraries under NVIDIA's own licence for redistribution with PyTorch.
+  Hugging Face transformers, tokenizers, safetensors, huggingface_hub, accelerate: Apache-2.0.
+  EasyOCR (reads the match clock and the score) and its CRAFT detector and English recogniser models: Apache-2.0,
+  https://github.com/JaidedAI/EasyOCR .
+  LightGBM: MIT. scikit-learn, scikit-image, SciPy, NumPy, pandas, pyarrow (Apache-2.0), OpenCV (Apache-2.0),
+  Shapely (BSD-3-Clause), matplotlib, pupil-apriltags (BSD-2-Clause): their own permissive licences.
+
+Python
+  The Python 3.11 embeddable distribution: Python Software Foundation License, https://www.python.org/ .
+  The Microsoft Visual C++ runtime libraries (vcruntime140*.dll, msvcp140*.dll, concrt140.dll, vcomp140.dll) in
+  python\ are redistributed under the terms for the Microsoft Visual C++ Redistributable.
+
+The 3D replay
+  three.js and its OrbitControls and GLTFLoader (seed\.cache\web, copied to your data folder): MIT licence,
+  Copyright (c) 2010-2021 three.js authors, https://threejs.org/ .
+  The 3D models of the playing fields (seed\.cache\web\fields): the AdvantageScope field assets, converted from the
+  field CAD that FIRST publishes. BSD 3-Clause licence, Copyright (c) 2021-2026 Littleton Robotics. All rights reserved.
+  Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+  following conditions are met: redistributions of source code retain the above copyright notice, this list of
+  conditions and the following disclaimer; redistributions in binary form reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or other materials provided with the
+  distribution; neither the name of Littleton Robotics, FRC 6328 ("Mechanical Advantage"), AdvantageScope, nor the names
+  of other AdvantageScope contributors may be used to endorse or promote products derived from this software without
+  specific prior written permission. THIS SOFTWARE IS PROVIDED BY LITTLETON ROBOTICS AND OTHER ADVANTAGESCOPE
+  CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+  MERCHANTABILITY NONINFRINGEMENT AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL LITTLETON
+  ROBOTICS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+  BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE. Source: https://github.com/Mechanical-Advantage/AdvantageScopeAssets .
+  The models are not made or checked by FIRST; the real field can differ from them.
+
+Event and match list
+  The list of events and matches comes from The Blue Alliance (https://www.thebluealliance.com/), used under its
+  terms of use. FIRST, FRC and the season names are trademarks of FIRST; this program is not made or endorsed by them.

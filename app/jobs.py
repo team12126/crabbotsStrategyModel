@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import settings
 from app.library import Library, label_of
 from frctrack.harvest.download import kept_video
 
@@ -216,6 +217,9 @@ class Jobs:
         log.flush()
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
                "TMP": str(self.tmp), "TEMP": str(self.tmp)}
+        key = settings.tba_key(self.lib.data)          # the key typed into Settings reaches the step
+        if key:
+            env["TBA_API_KEY"] = key
         with self._wake:
             if job.state != "running":
                 return False

@@ -1,6 +1,7 @@
 """Typed configuration loaded from YAML. Unknown keys are an error."""
 from __future__ import annotations
 
+import os
 import types
 import typing
 from dataclasses import dataclass, fields, is_dataclass
@@ -368,8 +369,13 @@ def _build(cls, data, where: str):
 
 
 def load_config(path: Path) -> Config:
+    """FRCTRACK_DATA and FRCTRACK_RUNS in the environment replace paths.data and paths.runs: an installed app keeps
+    both in the user's own folder and says where when it starts the program and every step it runs."""
     path = Path(path)
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    for key, var in (("data", "FRCTRACK_DATA"), ("runs", "FRCTRACK_RUNS")):
+        if os.environ.get(var):
+            raw.setdefault("paths", {})[key] = os.environ[var]
     cfg = _build(Config, raw, path.name)
     base = path.resolve().parent
     paths = PathsConfig(
