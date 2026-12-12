@@ -60,12 +60,12 @@ calibration:
   centre_offset_m: 0.35             # report the robot's centre, this far beyond the bumper's near edge (0 = off)
 
 detection:
-  weights: vM1+vA0                       # data/models/detector/<weights>/best.pt used by run/autolabel
+  weights: vH2+vA0                       # data/models/detector/<weights>/best.pt used by run/autolabel
   model: yolo11s.pt                  # base checkpoint for training
   imgsz: 1280
   conf_low: 0.05
   conf_high: 0.3                     # fused scores (mean over models): 0.3 = best precision/recall trade on reviewed test frames
-  alliance_min_p: 0.8
+  alliance_min_p: 0.0
   tta: true                          # test-time augmentation (flips/scales) in `run`: fewer wrong team names, ~2x slower; false = faster
   static_window_s: 30.0              # detections fixed in the image this long are dropped (field structures; 30 s keeps parked/climbing robots; held-out: = or better than 10 s, off is worse)
   person_model: person/best.pt       # data/models/...: segmentation model with class 0 = person; "" = no filter
@@ -129,6 +129,7 @@ identity:
   appearance_model: v2               # data/models/appearance/<name>: compare robots by how they look ("" = off)
   appearance_every_n: 3              # picture every matched robot each n-th processed frame
   appearance_weight: 2.0             # weight of "looks like this team" against the reads
+  appearance_repeat: 2               # pictures of a robot that stays in one place count at most this often
   hide_contradicted: true            # show no name where the stretch's own evidence speaks against it
   hidden_mate_m: 0.75                # no name without a bumper read where a teammate has just vanished this close ...
   hidden_mate_s: 5.0                 # ... within this long: one is behind the other and the box may hold either
