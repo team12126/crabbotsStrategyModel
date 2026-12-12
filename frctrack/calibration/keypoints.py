@@ -105,10 +105,17 @@ def predict(model, images: list[np.ndarray], names: list[str], year: int,
     return predict_levels(model, images, names, year, (min_conf,))[0]
 
 
+BORROWABLE = ("corner_", "center_")        # floor points that are the same place in every game: the field's corners
+                                            # and the ends of its centre line
+
+
 def predict_levels(model, images: list[np.ndarray], names: list[str], year: int,
-                   levels: tuple[float, ...]) -> list[dict[str, np.ndarray]]:
+                   levels: tuple[float, ...], like: int | None = None,
+                   borrow: frozenset[str] = frozenset()) -> list[dict[str, np.ndarray]]:
     """`predict` at several confidence thresholds from one pass of the model.
-    Class names come from the model itself when it has them (seasons may have been added since training)."""
+    Class names come from the model itself when it has them (seasons may have been added since training).
+    A season the model was not trained on (`like` = a season it was) takes that season's classes for the
+    corner and centre-line points named in `borrow`, and nothing else: tags and game elements differ."""
     if getattr(model, "names", None):
         names = [model.names[i] for i in range(len(model.names))]
     per = []
@@ -124,7 +131,9 @@ def predict_levels(model, images: list[np.ndarray], names: list[str], year: int,
         for best in per:
             for c, (s, p) in best.items():
                 y, _, name = names[c].partition(":")
-                if int(y) == year and s >= level:
+                own = int(y) == year
+                lent = like is not None and int(y) == like and name in borrow and name.startswith(BORROWABLE)
+                if (own or lent) and s >= level:
                     acc.setdefault(name, []).append(p)
         out.append({n: np.median(np.array(v), axis=0) for n, v in acc.items() if len(v) >= max(1, len(images) // 3)})
     return out
@@ -377,7 +386,8 @@ def calibrate_video(model, reader: VideoReader, t: float, names: list[str], fiel
         images = [reader.frame_at(max(0.0, at + dt)).image for dt in np.linspace(-8, 8, 9)]
         frame = reader.frame_at(at).image
         size = (frame.shape[1], frame.shape[0])
-        for points in predict_levels(model, images, names, field.year, (0.5, 0.2, 0.05)):
+        for points in predict_levels(model, images, names, field.year, (0.5, 0.2, 0.05), field.keypoints_like,
+                                     frozenset(field.landmarks)):
             fit = fit_from_keypoints(points, field, size, frame)
             if fit and (best is None or (len(fit[3]), -fit[1]) > (len(best[0][3]), -best[0][1])):
                 best = (fit, frame, at)

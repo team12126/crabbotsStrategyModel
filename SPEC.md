@@ -331,7 +331,9 @@ python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed hel
 python -m frctrack review-batch --name B --n 600 [--heldout]        # candidates + review images (data/review/B)
 python -m frctrack review-apply --names B... --round rC             # verdicts -> clean round
 python -m frctrack calibrate --match K --t S [--auto] [--points JSON] [--keypoints v1]
-python -m frctrack keypoint-dataset | train-keypoints | eval-keypoint-calibration --events E...
+python -m frctrack keypoint-dataset [--years Y... --events E... --val-events E...] | train-keypoints | eval-keypoint-calibration --events E...
+python -m frctrack new-season --year Y --layout WPILIB.json [--game G --like Y0]   # a new game: field file + season entry
+python -m frctrack season-check --year Y [--matches K... --n 6 --no-camera --cpu]  # is the game ready? clock, stream score, camera
 python -m frctrack refine-calibration [--events E... --frames --dry-run]   # refit cameras to the tags
 python -m frctrack event --event E [--quals-only]                  # download, auto-calibrate, track, profile
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]

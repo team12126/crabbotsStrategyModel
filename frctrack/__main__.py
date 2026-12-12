@@ -117,6 +117,46 @@ def cmd_harvest(args) -> None:
     print(year_report(manifest))
 
 
+def cmd_new_season(args) -> None:
+    """Add a game: its field file from the WPILib AprilTag layout json, and its entry in seasons.yaml."""
+    from frctrack.season import new_season
+
+    out = new_season(args.config.resolve().parent / "config", args.year, args.layout, like=args.like,
+                     game=args.game or "", length=args.length_m, width=args.width_m, auto_s=args.auto_s,
+                     teleop_s=args.teleop_s, keypoints_like=args.keypoints_like, force=args.force)
+    print(f"{args.year}: {out['tags']} tags -> {out['field']}; season entry (broadcast conventions of {out['like']}) "
+          f"in {out['seasons']}")
+    for p in out["problems"]:
+        print("!", p)
+    print("next: edit the zones in the field file, then `season-check --year", args.year, "`")
+
+
+def cmd_season_check(args) -> None:
+    """Is a game ready? Clock, stream score and camera set-up on a few of its matches, with what to change."""
+    from frctrack.ingest.match_clock import TimerReader
+    from frctrack.season_check import check_season, pick_matches, summary
+
+    cfg = _setup(args)
+    season = _seasons(args)[args.year]
+    field = _field(args, args.year)
+    matches = args.matches.split(",") if args.matches else pick_matches(cfg.data, args.year, args.n)
+    model = None
+    if not args.no_camera:
+        from ultralytics import YOLO
+
+        path = cfg.data / "models" / "keypoints" / args.keypoints / "best.pt"
+        model = YOLO(str(path)) if path.exists() else None
+    out = check_season(cfg, args.year, season, field, args.config.resolve().parent / "config" / season.field, matches,
+                       TimerReader(cfg.data / ".cache" / "easyocr", gpu=not args.cpu), model, camera=not args.no_camera)
+    print(summary(out["rows"]))
+    for line in out["advice"]:
+        print("!", line)
+    if not out["advice"]:
+        print("ready: nothing to change")
+    if args.json:
+        args.json.write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
+
+
 def cmd_add_video(args) -> None:
     """Use your own file as a match's video. A downloaded video is never replaced; a file added before is."""
     from frctrack.harvest.download import kept_video
@@ -1057,6 +1097,8 @@ def cmd_keypoint_dataset(args) -> None:
         year = int(d.name[:4])
         if year not in fields or not any(d.glob("*.json")) or d.name in held_events:
             continue
+        if (args.years or args.events) and year not in args.years and d.name not in args.events:
+            continue
         keys = [r["match_key"] for r in m.query("SELECT match_key FROM matches WHERE event_key=? AND download_status='kept'",
                                                (d.name,))]
         video = next((v for k in keys if (v := kept_video(cfg.data, k)) is not None), None)
@@ -1274,6 +1316,29 @@ def main(argv: list[str] | None = None) -> None:
     av.add_argument("--video", type=Path, required=True)
     av.set_defaults(func=cmd_add_video)
 
+    ns = sub.add_parser("new-season", help="add a game: its field file from the WPILib AprilTag layout, and its season entry")
+    ns.add_argument("--year", type=int, required=True)
+    ns.add_argument("--layout", type=Path, required=True, help="WPILib AprilTag layout json of the game")
+    ns.add_argument("--game", default="", help="the game's name (a comment in the field file)")
+    ns.add_argument("--like", type=int, help="season whose broadcast conventions to start from (default: the newest with a field)")
+    ns.add_argument("--keypoints-like", type=int, help="season whose trained corner/centre-line keypoints to reuse (default: --like)")
+    ns.add_argument("--length-m", type=float)
+    ns.add_argument("--width-m", type=float)
+    ns.add_argument("--auto-s", type=float)
+    ns.add_argument("--teleop-s", type=float)
+    ns.add_argument("--force", action="store_true", help="replace an existing field file")
+    ns.set_defaults(func=cmd_new_season)
+
+    sc = sub.add_parser("season-check", help="is a game ready? clock, stream score and camera set-up on a few of its matches")
+    sc.add_argument("--year", type=int, required=True)
+    sc.add_argument("--matches", help="comma-separated match keys (default: --n spread over the events with a video)")
+    sc.add_argument("--n", type=int, default=6)
+    sc.add_argument("--keypoints", default="v3b", help="keypoint model to try the camera set-up with")
+    sc.add_argument("--no-camera", action="store_true", help="skip the camera set-up check")
+    sc.add_argument("--cpu", action="store_true", help="read the overlay on the CPU")
+    sc.add_argument("--json", type=Path, help="write every row to this file")
+    sc.set_defaults(func=cmd_season_check)
+
     sm = sub.add_parser("sample", help="export frames from a kept video for labeling")
     sm.add_argument("--match", required=True)
     sm.add_argument("--fps", type=float)
@@ -1489,6 +1554,8 @@ def main(argv: list[str] | None = None) -> None:
     kd.add_argument("--name", default="keypoints")
     kd.add_argument("--every-s", type=float, default=2.0)
     kd.add_argument("--val-events", nargs="*", default=[])
+    kd.add_argument("--years", type=int, nargs="*", default=[], help="only the calibrated events of these seasons (default: all)")
+    kd.add_argument("--events", nargs="*", default=[], help="with --years: also these events; alone: only these events")
     kd.set_defaults(func=cmd_keypoint_dataset)
     tk = sub.add_parser("train-keypoints", help="train the field keypoint model (one detection class per point)")
     tk.add_argument("--dataset", default="keypoints")
