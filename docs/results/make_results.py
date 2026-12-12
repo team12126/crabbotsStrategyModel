@@ -249,6 +249,56 @@ def chart_versus():
     save(fig, "versus_competitor.png")
 
 
+def curve_stats():
+    """Per number of hand-marked events: (n found, n within 0.5 m, n within 0.35 m, median of found, errors)."""
+    g = DATA["new_game"]
+    out = {}
+    for n, d in g["error_m"].items():
+        vals = [v for v in d.values() if v is not None]
+        s = sorted(vals)
+        mid = len(s) // 2
+        median = s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
+        out[int(n)] = (len(vals), sum(v <= 0.5 for v in vals), sum(v <= 0.35 for v in vals), median, d)
+    return out
+
+
+def chart_new_game():
+    stats = curve_stats()
+    ns = sorted(stats)
+    top = 3.6
+    events = DATA["new_game"]["events"]
+    fig, ax = plt.subplots(figsize=(7.6, 4.2))
+    slot = 0.052   # every event keeps its own place inside a group, so one event can be followed from group to group
+    for i, n in enumerate(ns):
+        found, within, _, median, d = stats[n]
+        for k, ev in enumerate(events):
+            x = i + (k - (len(events) - 1) / 2) * slot
+            v = d.get(ev)
+            if v is None:
+                ax.scatter([x], [top - 0.15], marker="x", s=46, color=INK, linewidth=1.6, zorder=4)
+                ax.text(x, top - 0.33, ev, fontsize=7, color=MUTED, ha="center", va="top")
+            else:
+                ax.scatter([x], [v], s=40, color=OURS, edgecolor=SURFACE, linewidth=1, zorder=3)
+                if v > 1.0:
+                    ax.text(x + 0.03, v, ev, fontsize=7, color=MUTED, ha="left", va="center")
+        ax.plot([i - 0.33, i + 0.33], [median, median], color=INK, linewidth=2, zorder=5)
+        ax.text(i + 0.36, median, f"{median:.2f} m", va="center", fontsize=8.5, color=INK)
+    ax.axhline(0.5, color=COMP, linewidth=1, linestyle=(0, (4, 3)), zorder=1)
+    ax.text(len(ns) - 0.45, 0.53, "0.5 m", color=COMP, fontsize=8.5, ha="right", va="bottom")
+    ax.set_xticks(range(len(ns)))
+    ax.set_xticklabels([f"{n} hand-marked event" + ("s" if n > 1 else "") +
+                        f"\nfound {stats[n][0]} of {len(events)}\nwithin 0.5 m: {stats[n][1]} of {len(events)}" for n in ns],
+                       fontsize=8.5)
+    ax.tick_params(axis="x", length=0)
+    ax.set_ylim(0, top)
+    ax.set_xlim(-0.6, len(ns) - 0.4)
+    ax.set_ylabel("Field position error of the camera set-up (m)", fontsize=9)
+    style(ax)
+    header(fig, "Teaching the camera model a new game: 10 unseen events, one match each",
+           "2025 treated as a new game; dot = one event (same place in every group), line = median, x = camera not found")
+    save(fig, "new_game.png")
+
+
 # --------------------------------------------------------------------------------------------- tables
 
 def cell(text):
@@ -291,6 +341,20 @@ def hand_now_md():
     return "\n".join(lines)
 
 
+def new_game_md():
+    g = DATA["new_game"]
+    stats = curve_stats()
+    ev = g["events"]
+    lines = [g["note"], "",
+             "| Hand-marked 2025 events | Camera found | Within 0.5 m | Within 0.35 m | Median error | Worst event |",
+             "|---|---|---|---|---|---|"]
+    for n in sorted(stats):
+        found, within, tight, median, d = stats[n]
+        worst = max((v, k) for k, v in d.items() if v is not None)
+        lines.append(f"| {n} | {found} of {len(ev)} | {within} | {tight} | {median:.2f} m | {worst[1]} ({worst[0]:.1f} m) |")
+    return "\n".join(lines)
+
+
 def replace_block(text, name, body):
     a, b = f"<!-- {name}:start -->", f"<!-- {name}:end -->"
     i, j = text.index(a) + len(a), text.index(b)
@@ -299,7 +363,7 @@ def replace_block(text, name, body):
 
 def main():
     for fn in (chart_detector, chart_reader, chart_setup, chart_calibration, chart_hand_main, chart_hand_visible,
-               chart_nine, chart_blind_four, chart_benchmark, chart_auton, chart_versus):
+               chart_nine, chart_blind_four, chart_benchmark, chart_auton, chart_versus, chart_new_game):
         fn()
         print("chart", fn.__name__)
     path = ROOT / "results.md"
@@ -307,6 +371,7 @@ def main():
     text = replace_block(text, "timeline", timeline_md())
     text = replace_block(text, "benchmark", benchmark_md())
     text = replace_block(text, "handnow", hand_now_md())
+    text = replace_block(text, "newgame", new_game_md())
     text = replace_block(text, "updated", f"Last updated {DATA['updated']}.")
     path.write_text(text, encoding="utf-8")
     print("results.md refreshed")

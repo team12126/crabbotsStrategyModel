@@ -19,6 +19,7 @@ around them is written by hand.
 | Bumper number read right | 96.1% | about 92% | held-back crops, teams the reader never saw (theirs is measured differently) |
 | Camera set-up right on a new event | 23 of 24 | not published | 24 random 2026 events |
 | Autonomous period followed within 1 m | 88.9% (median error 0.33 m) | not published | four hand-tracked matches |
+| Camera set-up on a new game, one hand-marked event | found on 10 of 10, within 0.5 m of the hand set-up on 8 of 10 | not published | 10 unseen 2025 events, 2025 treated as a new game |
 | Time per match | 12 to 19 min with a free GPU (60 to 80 min when the GPU is shared) | 5 to 9 min | |
 | Cameras used | one (the main picture) | three | |
 
@@ -103,6 +104,32 @@ badly where the position is filled in between detections (26.7%). The error is i
 
 ![Benchmark](docs/results/benchmark.png)
 
+### Adding a new game
+
+How many hand-marked events does the camera model need to learn a new game? Tested with 2025 as the
+new game (2024 is held back for a last blind swap-out test). Step by step guide: [docs/new-game.md](docs/new-game.md).
+
+![New game camera test](docs/results/new_game.png)
+
+*Generated from `docs/results/milestones.json`.*
+
+<!-- newgame:start -->
+2025 treated as a new game: the camera model starts from the 2026 events plus N hand-marked 2025 events (100 frames each), then sets up the camera on 10 held-out 2025 events from one frame-set each; floor error is the median distance (m) between the field points of this set-up and the hand set-up. null = no camera found. The AprilTag refinement that the real run adds afterwards is not included.
+
+| Hand-marked 2025 events | Camera found | Within 0.5 m | Within 0.35 m | Median error | Worst event |
+|---|---|---|---|---|---|
+| 1 | 10 of 10 | 8 | 7 | 0.25 m | paca (1.1 m) |
+| 2 | 9 of 10 | 8 | 7 | 0.26 m | txvic (1.2 m) |
+| 4 | 10 of 10 | 9 | 8 | 0.21 m | txvic (3.2 m) |
+| 7 | 10 of 10 | 9 | 9 | 0.18 m | txvic (1.7 m) |
+<!-- newgame:end -->
+
+Read it as a rough guide, not a precise curve: one training run per row, ten events, one match each. A
+single event can swing the count (the camera on iacf was lost at 2 events and found again at 4), so the
+rows are not a smooth trend. What is solid: with one hand-marked event the camera is found on all ten
+unseen events and eight of them are within half a metre; more events mostly pull the middle in (0.25 m ->
+0.18 m median) and do not remove the hard event (txvic, 0.5 to 3.2 m at every size).
+
 ## Timeline
 
 *Generated from `docs/results/milestones.json`.*
@@ -128,6 +155,7 @@ badly where the position is filled in between detections (26.7%). The error is i
 | 2026-12-11 | The detector's class decides the alliance (default alliance_min_p 0.8 -> 0.0) | Snohomish (blue-lit venue): robot-time placed 54.2% -> 92.5%. Sammamish 73.5% -> 81.7%. NJ-Ski 93.3% -> 94.5%. Nothing got worse on the nine labelled matches or the four never-seen ones. | phaseJ notes; Breakthrough 7 email |
 | 2026-12-11 | Autonomous path accuracy measured against the hand-tracked paths | Followed within 1 m for 88.9% of the autonomous period, position error median 0.33 m (90th percentile 0.56 m), wrong team 0%. Detected positions are off by more than 1 m 0.4% of the time; filled-in positions 26.7%. | phaseJ notes |
 | 2026-12-12 | Benchmark finished: the five most exposed matches rerun with the newest code | Robot-time placed went up in all five (ausc 92.3 -> 92.8, mnmi 97.0 -> 99.9, micmp2 98.7 -> 99.1, paben 94.2 -> 95.6, txbel 91.0 -> 92.9); the share named is about flat (mnmi 97.0 -> 98.2, txbel 77.6 -> 79.5, ausc 98.7 -> 99.3, micmp2 99.7 -> 99.5, paben 78.3 -> 77.5). 18-match benchmark now: placed median 94.5% (mean 93.8%), named median 98.6% (mean 92.9%); four low-camera matches are still under 80% named. | phaseM summary_roots_a0.txt |
+| 2026-12-12 | New games: generator, season-check command and a test of how many hand-marked events a new game needs (2025 as the new game) | A new game needs its field file and season entry (new-season, a minute) and its field points taught to the camera model. With one hand-marked event the camera was found on 10 of 10 unseen 2025 events, 8 of them within 0.5 m of the hand set-up (median 0.25 m); with seven events 9 of 10 within 0.35 m (median 0.18 m). The same check on the real 2025 matches: clock read 5 of 6, stream score counter below the official score as expected (5 of 5 plausible), camera ready 6 of 6. | phaseN curve_eval.jsonl, season_check_2025b.json |
 <!-- timeline:end -->
 
 ## Four hand-tracked matches, current code
@@ -223,6 +251,7 @@ These were measured and did not help, so they are not in the code.
 - **One camera.** No corner cameras are used.
 - **No shot, aim or ball figures.**
 - **2026gadal_qm34**: the automatic camera set-up fails there; it needs field points marked by hand once.
+- **New games.** The camera model has to be taught each new game with hand-marked events (one is enough to start). A fit can look right in pixels and still be wrong on the floor: txvic had a 0.8 to 2.1 px fit error at every size and a floor error of 0.5 to 3.2 m, so `season-check` (which looks at the pixel error) cannot catch every bad fit; look at the overlay of an event or two before trusting it. The tests above stop before the AprilTag refinement that a real run adds, and have not been repeated on the held-back 2024 game.
 
 ## How to update this file
 

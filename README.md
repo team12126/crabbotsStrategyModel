@@ -71,6 +71,10 @@ python -m frctrack serve                                   # the visualizer
 
 The full list is in section 5 of [SPEC.md](SPEC.md).
 
+A new game (new season): `new-season` writes the field file and the season entry, `season-check` says what is
+missing, and the camera model learns the new game from a few hand-marked events. One event was enough to find
+the camera on 10 of 10 unseen events when 2025 was tried as a new game. See [docs/new-game.md](docs/new-game.md).
+
 ## Tests
 
 ```

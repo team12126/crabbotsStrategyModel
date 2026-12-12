@@ -115,6 +115,12 @@
       "milestone": "Benchmark finished: the five most exposed matches rerun with the newest code",
       "result": "Robot-time placed went up in all five (ausc 92.3 -> 92.8, mnmi 97.0 -> 99.9, micmp2 98.7 -> 99.1, paben 94.2 -> 95.6, txbel 91.0 -> 92.9); the share named is about flat (mnmi 97.0 -> 98.2, txbel 77.6 -> 79.5, ausc 98.7 -> 99.3, micmp2 99.7 -> 99.5, paben 78.3 -> 77.5). 18-match benchmark now: placed median 94.5% (mean 93.8%), named median 98.6% (mean 92.9%); four low-camera matches are still under 80% named.",
       "evidence": "phaseM summary_roots_a0.txt"
+    },
+    {
+      "date": "2026-12-12",
+      "milestone": "New games: generator, season-check command and a test of how many hand-marked events a new game needs (2025 as the new game)",
+      "result": "A new game needs its field file and season entry (new-season, a minute) and its field points taught to the camera model. With one hand-marked event the camera was found on 10 of 10 unseen 2025 events, 8 of them within 0.5 m of the hand set-up (median 0.25 m); with seven events 9 of 10 within 0.35 m (median 0.18 m). The same check on the real 2025 matches: clock read 5 of 6, stream score counter below the official score as expected (5 of 5 plausible), camera ready 6 of 6.",
+      "evidence": "phaseN curve_eval.jsonl, season_check_2025b.json"
     }
   ],
 
@@ -194,6 +200,17 @@
     "followed": [86.0, 95.3, 93.3],
     "right": [75.0, 94.5, 87.9],
     "wrong": [1.1, 0.23, 0.29]
+  },
+
+  "new_game": {
+    "note": "2025 treated as a new game: the camera model starts from the 2026 events plus N hand-marked 2025 events (100 frames each), then sets up the camera on 10 held-out 2025 events from one frame-set each; floor error is the median distance (m) between the field points of this set-up and the hand set-up. null = no camera found. The AprilTag refinement that the real run adds afterwards is not included.",
+    "events": ["bcvi", "cala", "flor", "hiho", "iacf", "mxmo", "qcmo", "txvic", "cada", "paca"],
+    "error_m": {
+      "1": {"bcvi": 0.082, "cala": 0.26, "flor": 0.389, "hiho": 0.149, "iacf": 0.159, "mxmo": 0.318, "qcmo": 0.242, "txvic": 0.538, "cada": 0.047, "paca": 1.076},
+      "2": {"bcvi": 0.138, "cala": 0.203, "flor": 0.386, "hiho": 0.264, "iacf": null, "mxmo": 0.09, "qcmo": 0.305, "txvic": 1.181, "cada": 0.034, "paca": 0.306},
+      "4": {"bcvi": 0.143, "cala": 0.201, "flor": 0.36, "hiho": 0.044, "iacf": 0.219, "mxmo": 0.165, "qcmo": 0.236, "txvic": 3.202, "cada": 0.039, "paca": 0.275},
+      "7": {"bcvi": 0.13, "cala": 0.254, "flor": 0.345, "hiho": 0.148, "iacf": 0.154, "mxmo": 0.178, "qcmo": 0.189, "txvic": 1.661, "cada": 0.055, "paca": 0.318}
+    }
   },
 
   "benchmark_note": "Robot-time placed = share of the match where a robot is shown at a position, averaged over the six robots. Named = share of that time with a team number. Both are measured without hand labels. Stage 1 is the run of 2026-12-11 midday (before the camera-view fix); stage 2 is the newest run on the PC.",
