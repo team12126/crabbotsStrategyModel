@@ -15,11 +15,12 @@ It opens in a Chrome or Edge window without tabs or an address bar. If `pywebvie
 | Tab | What it is for |
 |---|---|
 | Home | Counts, the three steps, recent results |
-| Matches | Pick a season and event, tick matches, process them |
+| Matches | Pick a season and event, tick matches, process them; or give a match your own video file |
 | Queue | Progress, time left, cancel, log |
-| Results | Per match: annotated video, 3D replay, heatmap and paths, a table per robot, the output folder |
+| Results | Per match: annotated video, 3D replay, heatmap and paths (whole match or one hub shift), the score as the stream's counter showed it (over time and per part of the match), a camera check (field lines drawn over the picture), a table per robot, "Fix numbers" for swapped team numbers, the output folder |
 | Autonomous | The paths driven in autonomous: one team over its processed matches, with repeated routines picked out, or all six robots of one match |
-| Teams | One team over all its processed matches: where it spends time, repeated drives, autonomous routines, favourite spots |
+| Teams | One team over all its processed matches: where it spends time, repeated drives, autonomous routines, favourite spots; by part of the match or driver station |
+| Rankings | All teams side by side: their alliance's points and record, how they drive; with a spreadsheet export |
 | Guide | How to read it, and what it cannot do |
 
 ## What it needs

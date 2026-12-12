@@ -104,6 +104,15 @@ td.mono, .mono { font-family: var(--mono); font-size: 12px; }
 #matches { grid-template-columns: 300px 1fr; }
 .runbar { display: flex; align-items: center; gap: 18px; padding: 9px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .runbar .spacer { flex: 1; }
+.ownbar { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.ownbar[hidden] { display: none; }
+.ownbar #own-path { flex: 1; min-width: 240px; width: auto; }
+.ownbar #own-start { width: 180px; }
+.ownbar #own-note { flex-basis: 100%; }
+#r-fix input[type=text] { width: 70px; }
+#r-fix #f-list, #r-fix #f-note { flex-basis: 100%; }
+#f-list div { display: flex; gap: 12px; align-items: center; padding: 2px 0; }
+td button.small { padding: 1px 7px; margin-left: 8px; font-size: 11px; }
 
 /* Queue */
 #queue { grid-template-rows: 1fr 240px; }
@@ -118,14 +127,19 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
 .maplists .pick small { display: block; color: var(--dim); font-size: 10px; }
 .detail { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 0; min-width: 0; }
 [hidden] { display: none !important; }
-.headline { display: flex; flex-direction: row; align-items: center; gap: 22px; padding: 10px 14px; flex-wrap: wrap; }
+.headline { display: flex; flex-direction: row; align-items: center; gap: 16px; padding: 10px 14px; flex-wrap: wrap; }
 .headline h1 { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
 .headline .vs { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .16em; color: var(--dim); }
 .headline .actions { margin-left: auto; display: flex; gap: 10px; align-items: center; }
 .view { min-height: 0; position: relative; display: flex; }
 .view video, .view iframe { width: 100%; height: 100%; border: 0; background: #000; }
+.view figure.check { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+figure.check img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+.view .scorewrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.headline .points { font: 600 20px var(--mono); color: var(--ink); letter-spacing: 0; }
 .view .empty { margin: auto; display: flex; flex-direction: column; gap: 12px; align-items: center; }
 .summary { max-height: 214px; }
+.summary.fixing { max-height: 340px; }
 
 /* The field map */
 .mapwrap { display: grid; grid-template-columns: 1fr 250px; width: 100%; height: 100%; min-height: 0; }
@@ -137,6 +151,13 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
 .maplists h4 { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); padding: 9px 12px 5px; }
 .maplists div.item { display: flex; justify-content: space-between; gap: 8px; padding: 3px 12px; font: 12px var(--mono); }
 .maplists p { padding: 2px 12px 6px; color: var(--dim); font-size: 11px; }
+
+/* Rankings */
+#rankings { grid-template-columns: 1fr; }
+.rankbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.rankbar .spacer { flex: 1; }
+select { font: 12px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line2); padding: 4px 8px; }
+#k-head th { cursor: pointer; } #k-head th.on { color: var(--ink); }
 
 /* Guide */
 #guide { grid-template-columns: 1fr 1fr 1fr; align-content: start; overflow: auto; }
@@ -153,6 +174,7 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
     <a href="#results" data-tab="results">RESULTS</a>
     <a href="#auto" data-tab="auto">AUTONOMOUS</a>
     <a href="#teams" data-tab="teams">TEAMS</a>
+    <a href="#rankings" data-tab="rankings">RANKINGS</a>
     <a href="#guide" data-tab="guide">GUIDE</a>
   </nav>
   <div class="top-right"><span id="status">IDLE</span><span id="gpu"></span></div>
@@ -196,6 +218,14 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
       <div class="scroll"><table>
         <thead><tr><th style="width:36px"><input type="checkbox" id="m-all" aria-label="Select all"></th><th>Match</th><th>Red</th><th>Blue</th><th>Video</th><th>Status</th></tr></thead>
         <tbody id="mlist"></tbody></table></div>
+      <div class="ownbar" id="own" hidden>
+        <b id="own-title"></b>
+        <input type="text" id="own-path" placeholder="Full path of the video file" aria-label="Video file">
+        <button id="own-browse">Browse…</button>
+        <input type="text" id="own-start" placeholder="Match starts at (m:ss)" aria-label="Match starts at" title="Only needed if the video has no scoreboard with a match clock">
+        <button class="primary" id="own-run">Process this file</button><button id="own-cancel">Cancel</button>
+        <div class="mono dim" id="own-note">The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.</div>
+      </div>
       <div class="runbar">
         <span class="mono" id="m-sel">0 SELECTED</span>
         <label title="Checks every frame several ways. About twice as slow; fewer wrong team numbers."><input type="checkbox" id="o-thorough" checked> Thorough pass (slower, more accurate)</label>
@@ -221,7 +251,13 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
       <div class="box view" id="r-view"></div>
       <div class="box summary" id="r-summary" hidden><div class="scroll"><table>
         <thead><tr><th>Team</th><th>Alliance</th><th class="num">Followed</th><th class="num" title="Counts only the time the robot was followed, so the true distance is larger">Driven while followed</th><th class="num">Fast driving speed</th><th></th></tr></thead>
-        <tbody id="r-teams"></tbody></table></div></div>
+        <tbody id="r-teams"></tbody></table></div>
+        <div class="ownbar" id="r-fix" hidden><span class="mono mid">THE NUMBERS OF</span><select id="f-a" aria-label="First team"></select>
+          <span class="mono mid">AND</span><select id="f-b" aria-label="Second team"></select><span class="mono mid">WERE SWAPPED FROM</span>
+          <input type="text" id="f-from" placeholder="0:00" aria-label="From, match time"><span class="mono mid">TO</span>
+          <input type="text" id="f-to" placeholder="end" aria-label="To, match time"><button class="primary" id="f-go">Swap back</button>
+          <span class="mono dim" id="f-note">Match time, counted from the start of autonomous. The annotated video keeps the old numbers.</span>
+          <div id="f-list"></div></div></div>
     </div>
   </section>
 
@@ -248,24 +284,37 @@ pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; over
     </div>
   </section>
 
+  <section class="page" id="rankings">
+    <div class="box"><h2>Team rankings <span class="n" id="k-n"></span></h2>
+      <div class="pad rankbar"><span class="seg" id="season-k"></span><select id="k-event" aria-label="Event"></select>
+        <span class="spacer"></span><span class="mono dim" id="k-note"></span><button id="k-export" title="Saves a spreadsheet and opens its folder">Export spreadsheet</button></div>
+      <div class="scroll"><table>
+        <thead><tr id="k-head"></tr></thead><tbody id="k-rows"></tbody></table></div>
+      <div class="pad mono dim">Averages per processed match; click a column to sort. Points come from the score counter on the stream and are the whole alliance's, not one robot's.</div></div>
+  </section>
+
   <section class="page" id="guide">
     <div class="box"><h2>How to use it</h2><div class="body">
       <p><b>Matches.</b> Pick a season, then an event. Tick matches and press Process. A match needs a video: it is downloaded if it is not on this computer.</p>
+      <p><b>Use my file.</b> For a match with no video here, you can give your own recording. The camera should stay still and see the whole field from the side. If the picture has no match clock, say at what time in the video the match starts.</p>
       <p><b>Queue.</b> One match runs at a time. Count on 10 to 20 minutes per match with the thorough pass, about half that without.</p>
-      <p><b>Results.</b> Three views of a match: the annotated video, a 3D replay of the field, and a map of where each robot went.</p>
+      <p><b>Results.</b> A match as an annotated video, a 3D replay of the field, a map of where each robot went, the score as the stream's counter showed it, and a picture to check the camera set-up by.</p>
+      <p>In the video a ring on the carpet follows each robot, with its team number. A dashed ring means the robot is hidden and the position is filled in.</p>
       <p><b>Autonomous.</b> The paths driven in autonomous: one team over its processed matches, or all six robots of one match. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> Everything processed for one team, drawn as if it always played from the left side, so matches can be compared.</p>
+      <p><b>Rankings.</b> All teams side by side for a season or one event: their alliance's points and record, distance driven and speed per match, with a spreadsheet export.</p>
     </div></div>
     <div class="box"><h2>Reading the map</h2><div class="body">
       <p><b>Brightness</b> is time spent: the whiter the area, the longer the robot was there.</p>
       <p><b>Numbered squares</b> are favourite spots, where it stays put the longest.</p>
       <p><b>Solid arrows (D)</b> are drives it repeated at least twice. <b>Dashed arrows (A)</b> are autonomous routines.</p>
+      <p>The lists above the map limit it to one part of the match (autonomous, a hub shift, end game) and, on a team's page, to the matches it drove from one driver station.</p>
       <p>With few processed matches these are anecdotes. Process several matches of a team before judging its habits.</p>
     </div></div>
     <div class="box"><h2>What it cannot do</h2><div class="body">
       <p>It is not live. It works on recorded video.</p>
       <p>A robot outside the main camera picture has no position. Robots can be missed at the far ends and in pile-ups.</p>
-      <p>When it is unsure who a robot is, it leaves it unnamed. It can still be wrong now and then, so check the video for anything that matters.</p>
+      <p>When it is unsure who a robot is, it leaves it unnamed. It can still be wrong now and then, so check the video for anything that matters. If two numbers are swapped for a while, open the match, press <b>Fix numbers</b>, and say which two and when. The tables, maps, rankings and 3D replay follow; Undo takes it back.</p>
       <p>The 3D replay's offensive or defensive labels and points estimates have not been checked for accuracy.</p>
     </div></div>
   </section>
@@ -302,6 +351,7 @@ function route() {
   if (page === "queue") renderQueue();
   if (page === "results") showResults(a, b);
   if (page === "teams") showTeams(a, b);
+  if (page === "rankings") showRankings();
   if (page === "auto") showAuto(a, b, c);
 }
 const go = hash => { if (location.hash === "#" + hash) route(); else location.hash = hash; };
@@ -366,12 +416,37 @@ function renderMatches() {
   $("mlist").innerHTML = !state.event ? `<tr><td colspan="6">${empty("Choose an event on the left.")}</td></tr>` : list.map(m => `<tr>
     <td><input type="checkbox" data-m="${esc(m.key)}" ${state.picked.has(m.key) ? "checked" : ""} ${m.available && !busy.has(m.key) ? "" : "disabled"} aria-label="Select ${esc(m.label)}"></td>
     <td><b>${esc(m.label)}</b></td><td>${chips(m.red, "red", state.season)}</td><td>${chips(m.blue, "blue", state.season)}</td>
-    <td><span class="tag ${m.available ? "" : "off"}">${m.on_disk ? "ON DISK" : m.available ? "ONLINE" : "NONE"}</span></td>
+    <td><span class="tag ${m.available ? "" : "off"}">${m.own ? "YOUR FILE" : m.on_disk ? "ON DISK" : m.available ? "ONLINE" : "NONE"}</span>${(!m.on_disk || m.own) && !busy.has(m.key) ? `<button class="small" data-own="${esc(m.key)}">Use my file</button>` : ""}</td>
     <td>${busy.has(m.key) ? `<span class="tag">${busy.get(m.key).toUpperCase()}</span>` : m.done ? `<button data-go="results/${esc(m.key)}">Open results</button>` : '<span class="dim">—</span>'}</td></tr>`).join("");
   $("mlist").querySelectorAll("input[data-m]").forEach(c => c.onchange = () => {
     c.checked ? state.picked.add(c.dataset.m) : state.picked.delete(c.dataset.m); renderRunbar(); });
+  $("mlist").querySelectorAll("button[data-own]").forEach(b => b.onclick = () => openOwn(b.dataset.own));
+  if (state.own && !list.some(m => m.key === state.own)) $("own").hidden = true;
   renderRunbar();
 }
+function openOwn(key) {
+  const m = state.matches.find(x => x.key === key);
+  state.own = key;
+  $("own-title").textContent = "Your video of " + m.label;
+  $("own-path").value = $("own-start").value = "";
+  $("own-note").textContent = "The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.";
+  $("own").hidden = false; $("own-path").focus();
+}
+$("own-cancel").onclick = () => { $("own").hidden = true; };
+$("own-browse").onclick = async () => {
+  $("own-browse").disabled = true;
+  try { const r = await api("/api/pick_file", {}); if (r.path) $("own-path").value = r.path; }
+  finally { $("own-browse").disabled = false; }
+};
+$("own-run").onclick = async () => {
+  const m = state.matches.find(x => x.key === state.own);
+  if (m && m.done && !confirm("This match already has results, which will be replaced. Continue?")) return;
+  try {
+    await api("/api/import", { match: state.own, path: $("own-path").value, start: $("own-start").value,
+      thorough: $("o-thorough").checked, video: $("o-video").checked });
+  } catch (e) { $("own-note").textContent = e.message; return; }
+  $("own").hidden = true; await pollJobs(); go("queue");
+};
 function renderRunbar() {
   const n = state.picked.size, ev = state.events.find(e => e.key === state.event);
   $("m-sel").textContent = n + " SELECTED"; $("m-run").disabled = !n;
@@ -454,12 +529,16 @@ $("r-q").oninput = renderResultList;
 async function openMatch(key) {
   const m = await api("/api/match?key=" + key);
   $("r-view").dataset.view = key + "/" + state.view;
-  const views = [["video", "Annotated video"], ["replay", "3D replay"], ["map", "Heatmap & paths"]];
+  const views = [["video", "Annotated video"], ["replay", "3D replay"], ["map", "Heatmap & paths"], ["score", "Score"], ["camera", "Camera"]];
   $("r-head").innerHTML = `<h1>${esc(m.label)}</h1><span class="mono mid">${esc(m.event)}</span>
-    <span class="vs">RED ${chips(m.red, "red", m.season)}</span><span class="vs">BLUE ${chips(m.blue, "blue", m.season)}</span>
+    <span class="vs">RED ${chips(m.red, "red", m.season)}${m.score ? `<b class="points" title="Last score shown by the stream's counter">${m.score.red}</b>` : ""}</span>
+    <span class="vs">BLUE ${chips(m.blue, "blue", m.season)}${m.score ? `<b class="points" title="Last score shown by the stream's counter">${m.score.blue}</b>` : ""}</span>
+    ${m.placed != null && m.placed < 0.9 ? `<span class="tag" title="Where the camera view could not be matched to the field there are no positions">CAMERA PLACED IN ${Math.round(m.placed * 100)}% OF THE VIDEO</span>` : ""}
     <span class="actions"><span class="seg">${views.map(([v, t]) => `<button class="${v === state.view ? "on" : ""}" data-go="results/${esc(key)}/${v}">${t}</button>`).join("")}</span>
+    ${m.teams.length ? `<button id="r-fixbtn" title="Put swapped team numbers right">Fix numbers${m.fixes.length ? " (" + m.fixes.length + ")" : ""}</button>` : ""}
     <button id="r-folder" title="Spreadsheet (tracks.csv), video and other files of this match">Open folder</button></span>`;
   $("r-folder").onclick = () => api("/api/folder", { key });
+  fixBar(key, m);
   $("r-summary").hidden = !m.teams.length || state.view === "replay";   // the 3D replay needs the whole height
   $("r-teams").innerHTML = m.teams.map(t => `<tr><td>${chips([t.team], t.alliance, m.season)}</td><td class="mid">${t.alliance.toUpperCase()}</td>
     <td class="num mono">${Math.round(t.followed * 100)}% of match</td><td class="num mono">${t.distance_m.toFixed(0)} m</td>
@@ -475,12 +554,89 @@ async function openMatch(key) {
     }
   } else if (state.view === "replay") {
     view.innerHTML = m.replay ? `<iframe src="/replay?key=${esc(key)}" title="3D replay"></iframe>` : empty("No 3D replay: this match was not placed on the field.");
+  } else if (state.view === "score") {
+    scoreView(view, m);
+  } else if (state.view === "camera") {
+    view.innerHTML = !m.on_field ? empty("The camera was not placed for this match.") : `<figure class="check"><img src="/camera?key=${esc(key)}" alt="A frame of the match with the field lines drawn over it">
+      <figcaption class="mono dim">The lines are where the app believes the field is. They should lie on the field's edges and structures (blue and red mark the alliance walls). Where they miss, positions for this match are off by as much.</figcaption></figure>`;
+    const img = view.querySelector("img");
+    if (img) img.onerror = () => { view.innerHTML = empty("No picture: the match's video is not on this computer."); };
   } else if (!m.on_field) view.innerHTML = empty("No map: this match was not placed on the field.");
   else {
     const names = m.teams.map(t => t.team);
     if (!names.includes(state.mapTeam)) state.mapTeam = names[0];
     fieldMap(view, { team: state.mapTeam, season: m.season, match: key, choices: m.teams, onPick: t => { state.mapTeam = t; openMatch(key); } });
   }
+}
+
+/* ---------------------------------------------------------------- the score, as the counter on the stream showed it */
+function scoreView(host, m) {
+  const s = m.score;
+  if (!s) { host.innerHTML = empty("The score counter on the stream could not be read for this match."); return; }
+  host.innerHTML = `<div class="scorewrap"><div class="canvasbox"><canvas></canvas></div>
+    <table><thead><tr><th>Part of the match</th>${s.parts.map(p => `<th class="num">${esc(p.name)}</th>`).join("")}<th class="num">Last shown</th></tr></thead>
+    <tbody>${["red", "blue"].map(a => `<tr><td>${a.toUpperCase()}</td>${s.parts.map(p => `<td class="num mono">${p[a]}</td>`).join("")}<td class="num mono"><b>${s[a]}</b></td></tr>`).join("")}</tbody></table>
+    <div class="pad mono dim">Read from the score counter in the broadcast picture. The official result can be higher: some points are only added after the match.</div></div>`;
+  const box = host.querySelector(".canvasbox"), canvas = host.querySelector("canvas");
+  redraw = () => { if (canvas.isConnected) drawScore(canvas, box, s); };
+  redraw();
+}
+function drawScore(canvas, box, s) {
+  const W = box.clientWidth - 20, H = box.clientHeight - 20, ratio = window.devicePixelRatio || 1;
+  if (W < 100 || H < 60) return;
+  canvas.width = W * ratio; canvas.height = H * ratio; canvas.style.width = W + "px"; canvas.style.height = H + "px";
+  const c = canvas.getContext("2d"); c.scale(ratio, ratio);
+  const left = 40, right = 62, top = 10, bottom = 20, t = s.changes.t;
+  const end = Math.max(160, ...t), most = Math.max(10, s.red, s.blue);
+  const X = v => left + (W - left - right) * Math.max(0, v) / end, Y = v => top + (H - top - bottom) * (1 - v / most);
+  const step = most > 400 ? 100 : most > 150 ? 50 : most > 60 ? 20 : 10;
+  c.font = "11px Consolas, monospace"; c.lineWidth = 1;
+  for (let v = 0; v <= most; v += step) {
+    c.strokeStyle = "#262626"; c.beginPath(); c.moveTo(left, Y(v)); c.lineTo(W - right, Y(v)); c.stroke();
+    c.fillStyle = "#777"; c.textAlign = "right"; c.fillText(v, left - 6, Y(v) + 4);
+  }
+  c.textAlign = "center";
+  for (let v = 0; v <= end; v += 30) { c.fillStyle = "#777"; c.fillText(clockText(v), X(v), H - 5); }
+  const curve = (a, colour, dash) => {
+    c.strokeStyle = colour; c.lineWidth = 2; c.setLineDash(dash); c.beginPath(); c.moveTo(X(0), Y(0));
+    let v = 0;
+    t.forEach((at, i) => { c.lineTo(X(at), Y(v)); v = s.changes[a][i]; c.lineTo(X(at), Y(v)); });
+    c.lineTo(X(end), Y(v)); c.stroke(); c.setLineDash([]);
+  };
+  curve("red", "#f2f2f2", []); curve("blue", "#8a8a8a", [6, 4]);
+  const ys = { red: Y(s.red), blue: Y(s.blue) };
+  if (Math.abs(ys.red - ys.blue) < 13) { const mid = (ys.red + ys.blue) / 2, up = s.red >= s.blue ? "red" : "blue";
+    ys[up] = mid - 7; ys[up === "red" ? "blue" : "red"] = mid + 7; }
+  c.textAlign = "left";
+  c.fillStyle = "#f2f2f2"; c.fillText("RED " + s.red, W - right + 6, ys.red + 4);
+  c.fillStyle = "#b4b4b4"; c.fillText("BLUE " + s.blue, W - right + 6, ys.blue + 4);
+}
+
+/* ---------------------------------------------------------------- numbers put right by hand */
+const clockText = s => s == null ? "end" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+function fixBar(key, m) {
+  const bar = $("r-fix"), box = $("r-summary");
+  if (state.fixFor !== key) { bar.hidden = true; state.fixFor = key; $("f-from").value = $("f-to").value = ""; }
+  if (state.openFix && state.view !== "replay") { bar.hidden = false; state.openFix = false; }
+  box.classList.toggle("fixing", !bar.hidden);
+  if (!m.teams.length) return;
+  const options = m.teams.map(t => `<option value="${t.team}">${t.team} (${t.alliance})</option>`).join("");
+  $("f-a").innerHTML = options; $("f-b").innerHTML = options;
+  const mates = a => m.teams.filter(t => t.team !== a && t.alliance === m.teams.find(x => x.team === a).alliance);
+  const pickMate = () => { const other = mates(+$("f-a").value); if (other.length) $("f-b").value = other[0].team; };
+  $("f-a").onchange = pickMate; pickMate();
+  $("f-list").innerHTML = m.fixes.map((f, i) => `<div class="mono mid">${f.a} and ${f.b} swapped from ${clockText(f.from_s)} to ${clockText(f.to_s)}
+    <button data-undo="${i}">Undo</button></div>`).join("");
+  const redo = async (path, body) => {
+    try { await api(path, body); } catch (e) { $("f-note").textContent = e.message; return; }
+    await openMatch(key);
+  };
+  $("f-go").onclick = () => redo("/api/fix", { key, a: +$("f-a").value, b: +$("f-b").value, from: $("f-from").value, to: $("f-to").value });
+  $("f-list").querySelectorAll("[data-undo]").forEach(b => b.onclick = () => redo("/api/unfix", { key, index: +b.dataset.undo }));
+  $("r-fixbtn").onclick = () => {
+    if (state.view === "replay") { state.openFix = true; go(`results/${key}/map`); return; }   // the replay leaves no room
+    bar.hidden = !bar.hidden; box.classList.toggle("fixing", !bar.hidden);
+  };
 }
 
 /* ---------------------------------------------------------------- teams */
@@ -509,24 +665,71 @@ function renderTeamList() {
 }
 $("t-q").oninput = renderTeamList;
 
+/* ---------------------------------------------------------------- rankings */
+const rank = { season: null, event: "", by: "points", up: false, data: null };
+const rankColumns = [["team", "Team"], ["matches", "Matches"], ["points", "Alliance points"], ["auto", "In auto"], ["against", "Opponents"], ["won", "Won-lost-tied"],
+  ["distance_m", "Driven while followed"], ["speed_mps", "Fast driving speed"], ["followed", "Followed"]];
+async function showRankings() {
+  const year = rank.season || (state.results[0] && state.results[0].season) || state.seasons[0];
+  rank.season = year;
+  seasonButtons($("season-k"), year, y => { rank.season = y; rank.event = ""; showRankings(); });
+  $("k-rows").innerHTML = `<tr><td colspan="${rankColumns.length}">${empty("Adding up…")}</td></tr>`;
+  const d = await api(`/api/rankings?season=${year}&event=${rank.event}`);
+  if (year !== rank.season || (d.event || "") !== rank.event) return;      // a newer choice is on its way
+  rank.data = d;
+  $("k-event").innerHTML = `<option value="">All events</option>` + d.events.map(e =>
+    `<option value="${esc(e.key)}" ${e.key === rank.event ? "selected" : ""}>${esc(e.key)} · ${e.matches} ${e.matches === 1 ? "match" : "matches"}</option>`).join("");
+  $("k-export").disabled = !d.teams.length;
+  $("k-note").textContent = "";
+  drawRankings();
+}
+function drawRankings() {
+  const d = rank.data;
+  $("k-n").textContent = d.teams.length;
+  $("k-head").innerHTML = rankColumns.map(([k, n]) => `<th class="${k === "team" ? "" : "num"} ${k === rank.by ? "on" : ""}" data-by="${k}">${n}${k === rank.by ? (rank.up ? " ▲" : " ▼") : ""}</th>`).join("");
+  $("k-head").querySelectorAll("th").forEach(th => th.onclick = () => {
+    rank.up = rank.by === th.dataset.by ? !rank.up : th.dataset.by === "team"; rank.by = th.dataset.by; drawRankings(); });
+  const value = t => t[rank.by] == null ? (rank.up ? Infinity : -Infinity) : t[rank.by];
+  const rows = [...d.teams].sort((a, b) => (rank.up ? 1 : -1) * (value(a) - value(b)) || a.team - b.team);
+  const show = (v, f) => v == null ? "—" : f(v);
+  $("k-rows").innerHTML = rows.map(t => `<tr><td><span class="team" data-team="${t.team}" data-season="${d.season}">${t.team}</span></td>
+    <td class="num mono">${t.matches}</td><td class="num mono">${show(t.points, v => v.toFixed(0))}</td><td class="num mono">${show(t.auto, v => v.toFixed(0))}</td>
+    <td class="num mono">${show(t.against, v => v.toFixed(0))}</td><td class="num mono">${t.counted ? `${t.wins}-${t.losses}-${t.ties}` : "—"}</td>
+    <td class="num mono">${show(t.distance_m, v => v.toFixed(0) + " m")}</td><td class="num mono">${show(t.speed_mps, v => v.toFixed(1) + " m/s")}</td>
+    <td class="num mono">${show(t.followed, v => Math.round(v * 100) + "%")}</td></tr>`).join("")
+    || `<tr><td colspan="${rankColumns.length}">${empty("No processed matches yet.")}</td></tr>`;
+}
+$("k-event").onchange = () => { rank.event = $("k-event").value; showRankings(); };
+$("k-export").onclick = async () => {
+  const r = await api("/api/export", { season: rank.season, event: rank.event });
+  $("k-note").textContent = "Saved " + r.file;
+};
+
 /* ---------------------------------------------------------------- the field map */
 const layers = { heat: true, spots: true, drives: true, auto: true, trail: false };
+const only = { when: "", station: 0 };             // the part of the match and the driver station a map is limited to
 let redraw = null;
 async function fieldMap(host, o) {
   const picks = o.choices ? `<span class="seg">${o.choices.map(t => `<button class="${t.team === o.team ? "on" : ""}" data-pick="${t.team}" title="${t.alliance} alliance">${t.team}</button>`).join("")}</span>` : "";
   const names = [["heat", "Heat"], ["spots", "Spots"], ["drives", "Drives"], ["auto", "Auto"]].concat(o.match ? [["trail", "Whole path"]] : []);
   host.innerHTML = `<div class="mapwrap"><div class="mapcol"><div class="tools">${picks}
-    ${names.map(([k, n]) => `<label><input type="checkbox" data-layer="${k}" ${layers[k] ? "checked" : ""}> ${n}</label>`).join("")}</div>
+    ${names.map(([k, n]) => `<label><input type="checkbox" data-layer="${k}" ${layers[k] ? "checked" : ""}> ${n}</label>`).join("")}
+    <select data-only="when" aria-label="Part of the match"></select>${o.match ? "" : `<select data-only="station" aria-label="Driver station">${
+      [0, 1, 2, 3].map(n => `<option value="${n}" ${n === only.station ? "selected" : ""}>${n ? "Driver station " + n : "Any driver station"}</option>`).join("")}</select>`}</div>
     <div class="canvasbox"><canvas></canvas></div></div><div class="maplists">${empty("Loading…")}</div></div>`;
   host.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => o.onPick(+b.dataset.pick));
   let d;
-  try { d = await api(`/api/team?team=${o.team}&season=${o.season}&match=${o.match || ""}`); }
-  catch (e) { host.innerHTML = empty(e.message); return; }
+  try {
+    d = await api(`/api/team?team=${o.team}&season=${o.season}&match=${o.match || ""}&when=${encodeURIComponent(only.when)}&station=${o.match ? 0 : only.station}`);
+  } catch (e) { host.innerHTML = empty(e.message); return; }
   if (!host.querySelector("canvas")) return;
+  host.querySelector('[data-only="when"]').innerHTML = ["", ...d.phases].map(p => `<option value="${esc(p)}" ${p === d.when ? "selected" : ""}>${esc(p || "Whole match")}</option>`).join("");
+  host.querySelectorAll("[data-only]").forEach(sel => sel.onchange = () => {
+    only[sel.dataset.only] = sel.dataset.only === "station" ? +sel.value : sel.value; fieldMap(host, o); });
   if (o.onData) o.onData(d);
   const box = host.querySelector(".canvasbox"), canvas = host.querySelector("canvas"), lists = host.querySelector(".maplists");
   const item = (a, b) => `<div class="item"><span>${a}</span><span class="dim">${b}</span></div>`;
-  lists.innerHTML = !d.matches.length ? empty("This robot was not followed for long enough to draw anything.") :
+  lists.innerHTML = !d.matches.length ? empty(only.when || (!o.match && only.station) ? "Nothing to draw for that part of the match or driver station." : "This robot was not followed for long enough to draw anything.") :
     `<h4>Favourite spots</h4>${d.hotspots.map((s, i) => item(`<span class="tag solid">${i + 1}</span> ${s.seconds.toFixed(0)} s`, Math.round(s.share * 100) + "% of standing")).join("") || "<p>No place it stayed at for long.</p>"}
      <h4>Repeated drives</h4>${d.routes.map((r, i) => item("D" + (i + 1), r.count + " times")).join("") || "<p>No drive seen twice yet.</p>"}
      <h4>Autonomous</h4>${d.autos.map((r, i) => item("A" + (i + 1), r.count + (r.count === 1 ? " match" : " matches"))).join("") || "<p>No autonomous path.</p>"}

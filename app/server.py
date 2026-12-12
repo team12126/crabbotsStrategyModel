@@ -13,6 +13,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from app.jobs import NO_WINDOW, Jobs
 from app.library import EVENT_KEY, Library
+from frctrack.calibration.reference import load_references
+from frctrack.ingest.importing import SUFFIXES
+from frctrack.output import camera_check
 
 UI = Path(__file__).with_name("ui.html")
 
@@ -49,11 +52,53 @@ def gpu_name() -> str:
         return ""
 
 
+# The system's own "open file" window, in a process of its own so it cannot stall the server.
+PICKER = """
+import sys, tkinter, tkinter.filedialog
+root = tkinter.Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+path = tkinter.filedialog.askopenfilename(title="Choose the match video",
+    filetypes=[("Video", " ".join("*" + s for s in sys.argv[1:])), ("All files", "*.*")])
+sys.stdout.buffer.write(path.encode("utf-8"))
+"""
+
+
+def pick_file() -> str:
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    out = subprocess.run([str(python), "-c", PICKER, *SUFFIXES], capture_output=True, creationflags=NO_WINDOW)
+    return out.stdout.decode("utf-8", errors="replace")
+
+
+def start_seconds(text: str) -> float | None:
+    """"1:05" or "65" -> 65.0; empty -> None (read the clock from the video)."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    if not re.fullmatch(r"(\d{1,3}:[0-5]?\d|\d{1,5})(\.\d+)?", text):
+        raise ValueError("Write the time as minutes:seconds, like 1:05, or leave it empty.")
+    minutes, _, seconds = text.rpartition(":")
+    return 60.0 * int(minutes or 0) + float(seconds)
+
+
+def own_video(path: str) -> str:
+    """The full path of a video file the user named, or a ValueError saying what is wrong with it."""
+    f = Path((path or "").strip().strip('"'))
+    if not f.is_absolute() or not f.is_file():
+        raise ValueError("No file there. Press Browse, or paste the file's full path.")
+    if f.suffix.lower() not in SUFFIXES:
+        raise ValueError(f"That is not a video file this can read ({', '.join(SUFFIXES)}).")
+    return str(f)
+
+
 def replay_page(lib: Library, key: str) -> str:
-    from frctrack.output import recording
+    from frctrack.output import corrections, recording
     from frctrack.output.viewer import field_models, page
 
-    rec = recording.load(lib.run_dir(key) / "analytics" / "recording.json")
+    rec = corrections.apply_recording(recording.load(lib.run_dir(key) / "analytics" / "recording.json"),
+                                      corrections.load(lib.run_dir(key)))
     html = page(field_models(lib.fields, lib.cfg.paths.brain), lib.data / ".cache" / "web", [rec], False)
     html = html.replace(*REPLAY_ROBOTS).replace("</head>", REPLAY_STYLE + "</head>", 1)
     i = html.rfind("</body>")
@@ -104,11 +149,19 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
             return lib.teams(int(q["season"]))
         if path == "/api/team":
             match = q.get("match") or None
-            return lib.movement(int(q["team"]), int(q["season"]), match)
+            station = int(q.get("station") or 0)
+            if station not in (0, 1, 2, 3):
+                raise ValueError("not a driver station")
+            return lib.movement(int(q["team"]), int(q["season"]), match, q.get("when", ""), station)
         if path == "/api/auto":
             return lib.autonomous(int(q["team"]), int(q["season"]))
         if path == "/api/auto_match":
             return lib.match_autonomous(q["key"])
+        if path == "/api/rankings":
+            event = q.get("event") or None
+            if event and not EVENT_KEY.fullmatch(event):
+                raise ValueError("not an event")
+            return lib.rankings(int(q["season"]), event)
         if path == "/api/jobs":
             return jobs.snapshot()
         if path == "/api/log":
@@ -120,12 +173,29 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
             return {"added": jobs.add(list(body["matches"]), bool(body.get("thorough")), bool(body.get("video")))}
         if path == "/api/video":
             return {"added": jobs.add([body["match"]], False, True, video_only=True)}
+        if path == "/api/pick_file":
+            return {"path": pick_file()}
+        if path == "/api/import":
+            return {"added": jobs.add_own(body["match"], own_video(body.get("path", "")), start_seconds(body.get("start", "")),
+                                          bool(body.get("thorough")), bool(body.get("video")))}
+        if path == "/api/fix":
+            return {"fixes": lib.fix(body["key"], int(body["a"]), int(body["b"]), start_seconds(body.get("from", "")),
+                                     start_seconds(body.get("to", "")))}
+        if path == "/api/unfix":
+            return {"fixes": lib.unfix(body["key"], int(body["index"]))}
         if path == "/api/cancel":
             jobs.cancel(int(body["id"]))
             return {}
         if path == "/api/clear":
             jobs.clear_finished()
             return {}
+        if path == "/api/export":
+            event = body.get("event") or None
+            if event and not EVENT_KEY.fullmatch(event):
+                raise ValueError("not an event")
+            f = lib.export_rankings(int(body["season"]), event)
+            os.startfile(f.parent)                   # noqa: S606  (the app's own exports folder, in Explorer)
+            return {"file": str(f)}
         if path == "/api/folder":
             folder = lib.run_dir(body["key"])
             if not folder.is_dir():
@@ -209,6 +279,13 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0) -> ThreadingHTTPServer:
                         self._video(f)
                     else:
                         self._send(404, b"no video", "text/plain")
+                elif url.path == "/camera":
+                    try:
+                        key = q.get("key", "")
+                        views = {r.name: r.region for r in load_references(lib.data, key.split("_")[0])}
+                        self._send(200, camera_check.jpeg(lib.run_dir(key), lib.fields[int(key[:4])], views), "image/jpeg")
+                    except (OSError, KeyError, ValueError) as e:
+                        self._send(404, str(e).encode("utf-8"), "text/plain; charset=utf-8")
                 elif url.path == "/replay":
                     try:
                         page = replay_page(lib, q.get("key", ""))

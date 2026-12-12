@@ -17,6 +17,7 @@ from frctrack.analytics.scouting import auto_routines, mirror, own_left_alliance
 from frctrack.calibration.field import load_field
 from frctrack.config import load_config, load_seasons
 from frctrack.harvest.download import kept_video
+from frctrack.output import corrections
 
 MATCH_KEY = re.compile(r"\d{4}[a-z0-9]+_(qm|ef|qf|sf|f)\d+(m\d+)?")
 EVENT_KEY = re.compile(r"\d{4}[a-z0-9]+")
@@ -123,6 +124,15 @@ def auto_path(t: np.ndarray, xy: np.ndarray, auto_s: float) -> dict:
             "seen_s": round(min(auto_s, len(t) / HZ), 1), "distance_m": round(distance, 1)}
 
 
+def phases(season: int, auto_s: float) -> list[tuple[str, float, float]]:
+    """The parts of a match a map can be limited to: (name, from, to) in match time, autonomous first."""
+    if season == 2026:      # teleop is a 10 s transition, four 25 s hub shifts and 30 s of end game
+        starts = [("Transition", 0), ("Shift 1", 10), ("Shift 2", 35), ("Shift 3", 60), ("Shift 4", 85), ("End game", 110)]
+        ends = [at for _, at in starts[1:]] + [math.inf]
+        return [("Auto", 0.0, auto_s)] + [(name, auto_s + at, auto_s + end) for (name, at), end in zip(starts, ends)]
+    return [("Auto", 0.0, auto_s), ("Teleop", auto_s, math.inf)]
+
+
 def match_order(key: str) -> tuple:
     """Sort key: event, then qualifications before playoffs, by number."""
     m = re.match(r"(.*)_(qm|ef|qf|sf|f)(\d+)(?:m(\d+))?$", key)
@@ -173,7 +183,8 @@ class Library:
             on_disk = kept_video(self.data, key) is not None
             out.append({"key": key, "label": label_of(key), "red": json.loads(r["red_teams"] or "[]"),
                         "blue": json.loads(r["blue_teams"] or "[]"), "on_disk": on_disk,
-                        "available": on_disk or bool(r["video_id"]), "done": self.has_run(key)})
+                        "available": on_disk or bool(r["video_id"]), "done": self.has_run(key),
+                        "own": (self.data / "app" / "own" / f"{key}.txt").exists()})
         return out
 
     # ---- finished runs -----------------------------------------------------------------------------------------
@@ -195,6 +206,7 @@ class Library:
         return {"key": key, "label": label_of(key), "event": key.split("_")[0], "season": int(key[:4]),
                 "red": sched.get("red", []), "blue": sched.get("blue", []),
                 "on_field": meta.get("space") == "field" and int(key[:4]) in self.fields,
+                "placed": meta.get("calibrated_frac"),          # share of the video the camera could be placed in
                 "video": (d / "annotated.mp4").exists(), "replay": (d / "analytics" / "recording.json").exists(),
                 "when": (d / "tracks.parquet").stat().st_mtime}
 
@@ -208,10 +220,11 @@ class Library:
         """(where each named robot was, HZ times a second: team, alliance, t, x, y; length of the match in s).
         Only positions the camera saw or that lie between two sightings."""
         f = self.run_dir(key) / "tracks.parquet"
-        stamp = f.stat().st_mtime
+        fixed = self.run_dir(key) / corrections.FILE
+        stamp = (f.stat().st_mtime, fixed.stat().st_mtime_ns if fixed.exists() else 0)
         if key in self._cache and self._cache[key][0] == stamp:
             return self._cache[key][1], self._cache[key][2]
-        df = pd.read_parquet(f)
+        df = corrections.apply(pd.read_parquet(f), corrections.load(self.run_dir(key)))
         t = df["match_time_s"].to_numpy(float)
         span = float(np.nanmax(t)) if len(df) and np.isfinite(t).any() else 0.0
         seen = df["pos_source"] < 2 if "pos_source" in df else ~df["is_coasting"].astype(bool)
@@ -224,9 +237,41 @@ class Library:
         self._cache[key] = (stamp, out, span)
         return out, span
 
+    def score(self, key: str) -> dict | None:
+        """The score as the counter in the broadcast picture showed it (scores.csv): the last values, the
+        points in each part of the match and every change. None where the counter could not be read."""
+        f = self.run_dir(key) / "scores.csv"
+        s = pd.read_csv(f).sort_values("match_time_s") if f.exists() else None
+        if s is None or s.empty:
+            return None
+        season = int(key[:4])
+        auto_s = (self.meta(key).get("clock") or {}).get("auto_s") or self.auto_s[season]
+        t = s["match_time_s"].to_numpy(float)
+        sides = {a: s[a].to_numpy(int) for a in ("red", "blue")}
+
+        def at(a: str, when: float) -> int:
+            shown = sides[a][t <= when + 0.01]
+            return int(shown[-1]) if len(shown) else 0
+
+        parts = [{"name": name, **{a: at(a, stop) - (at(a, start) if start else 0) for a in sides}}
+                 for name, start, stop in phases(season, auto_s)]
+        return {**{a: int(v[-1]) for a, v in sides.items()}, "auto": {a: at(a, auto_s) for a in sides}, "parts": parts,
+                "changes": {"t": np.round(t, 1).tolist(), **{a: v.tolist() for a, v in sides.items()}}}
+
+    # ---- numbers put right by hand -----------------------------------------------------------------------------
+    def fix(self, key: str, a: int, b: int, from_s: float | None, to_s: float | None) -> list[dict]:
+        if not self.has_run(key):
+            raise ValueError("That match has not been processed.")
+        return corrections.add(self.run_dir(key), self.meta(key).get("schedule") or {}, a, b, from_s, to_s)
+
+    def unfix(self, key: str, index: int) -> list[dict]:
+        return corrections.remove(self.run_dir(key), index)
+
     def match_summary(self, key: str) -> dict:
         info = self.info(key)
         info["teams"] = []
+        info["fixes"] = corrections.load(self.run_dir(key))
+        info["score"] = self.score(key)
         if not info["on_field"]:
             return info
         s, span = self.samples(key)
@@ -245,6 +290,59 @@ class Library:
                                       "distance_m": round(dist, 1),
                                       "speed_mps": round(float(np.percentile(speeds, 90)), 2) if speeds else None})
         return info
+
+    # ---- teams side by side -------------------------------------------------------------------------------------
+    def rankings(self, season: int, event: str | None = None) -> dict:
+        """Each team's figures per match over the processed matches of a season, or of one event. Matches in which
+        the team was never followed are counted but not averaged. The points are its whole alliance's, from the
+        stream's score counter, over the matches where that could be read."""
+        results = [r for r in self.results() if r["season"] == season and r["on_field"]]
+        events: dict[str, int] = {}
+        for r in results:
+            events[r["event"]] = events.get(r["event"], 0) + 1
+        per: dict[int, dict] = {}
+        for r in results:
+            if event and r["event"] != event:
+                continue
+            summary = self.match_summary(r["key"])
+            score = summary["score"]
+            for t in summary["teams"]:
+                row = per.setdefault(t["team"], {k: [] for k in ("followed", "distance_m", "speed_mps", "points", "auto",
+                                                                "against")} | {"matches": 0, "wins": 0, "losses": 0, "ties": 0})
+                row["matches"] += 1
+                if score:
+                    mine, theirs = t["alliance"], "blue" if t["alliance"] == "red" else "red"
+                    row["points"].append(score[mine])
+                    row["auto"].append(score["auto"][mine])
+                    row["against"].append(score[theirs])
+                    row["wins" if score[mine] > score[theirs] else "losses" if score[mine] < score[theirs] else "ties"] += 1
+                if not t["followed"]:
+                    continue
+                for k in ("followed", "distance_m", "speed_mps"):
+                    if t[k] is not None:
+                        row[k].append(t[k])
+        mean = lambda v, d: round(float(np.mean(v)), d) if v else None  # noqa: E731
+        teams = [{"team": team, "matches": row["matches"], "followed": mean(row["followed"], 3),
+                  "distance_m": mean(row["distance_m"], 1), "speed_mps": mean(row["speed_mps"], 2),
+                  "points": mean(row["points"], 1), "auto": mean(row["auto"], 1), "against": mean(row["against"], 1),
+                  "wins": row["wins"], "losses": row["losses"], "ties": row["ties"], "counted": len(row["points"]),
+                  "won": round((row["wins"] + 0.5 * row["ties"]) / len(row["points"]), 3) if row["points"] else None}
+                 for team, row in per.items()]
+        teams.sort(key=lambda t: (-(t["points"] if t["points"] is not None else -1), -(t["distance_m"] or 0), t["team"]))
+        return {"season": season, "event": event, "events": [{"key": k, "matches": n} for k, n in sorted(events.items())],
+                "teams": teams}
+
+    def export_rankings(self, season: int, event: str | None = None) -> Path:
+        """The ranking as a spreadsheet file in the data folder; returns where it was written."""
+        out = self.data / "exports"
+        out.mkdir(exist_ok=True)
+        f = out / f"rankings_{event or season}.csv"
+        pd.DataFrame(self.rankings(season, event)["teams"]).rename(columns={
+            "followed": "share_of_match_followed", "distance_m": "driven_while_followed_m", "speed_mps": "fast_driving_mps",
+            "points": "alliance_points_per_match", "auto": "alliance_points_in_auto",
+            "against": "opponent_points_per_match", "counted": "matches_with_a_score", "won": "share_of_matches_won",
+        }).to_csv(f, index=False)
+        return f
 
     # ---- how a team moves --------------------------------------------------------------------------------------
     def geometry(self, season: int) -> dict:
@@ -311,10 +409,15 @@ class Library:
                 robots.append({"team": int(team), "alliance": alliance, **path})
         return {**info, "auto_s": self.auto_s[season], "field": self.geometry(season), "robots": robots}
 
-    def movement(self, team: int, season: int, match: str | None = None) -> dict:
+    def movement(self, team: int, season: int, match: str | None = None, when: str = "", station: int = 0) -> dict:
         """Heat map, usual drives, autonomous paths and favourite spots of a team: in one match as it was
-        played, or over all its processed matches, turned so that its own alliance wall is always on the left."""
+        played, or over all its processed matches, turned so that its own alliance wall is always on the left.
+        `when` limits it to one part of the match (see `phases`), `station` to matches driven from that
+        driver station (1-3)."""
         field = self.fields[season]
+        windows = {name: (a, b) for name, a, b in phases(season, self.auto_s[season])}
+        when = when if when in windows else ""
+        start, stop = windows.get(when, (0.0, math.inf))
         left = own_left_alliance(field)
         keys = [match] if match else [r["key"] for r in self.results() if r["season"] == season and r["on_field"]]
         nx, ny = int(math.ceil(field.length / HEAT_CELL_M)), int(math.ceil(field.width / HEAT_CELL_M))
@@ -324,6 +427,13 @@ class Library:
             s = self.samples(key)[0]
             r = s[s["team"] == team]
             if len(r) < 10 * HZ:
+                continue
+            if station:                  # the schedule lists each alliance in driver station order
+                sides = (self.meta(key).get("schedule") or {}).values()
+                if not any(team in [int(t) for t in side][station - 1:station] for side in sides):
+                    continue
+            r = r[(r["t"] >= start) & (r["t"] < stop)]
+            if len(r) < 2 * HZ:
                 continue
             used.append(key)
             alliance = r["alliance"].iloc[0]
@@ -345,6 +455,7 @@ class Library:
                 autos.append(first.tolist())
         routes = auto_routines([d.tolist() for d in drives], radius_m=1.0) if drives else []
         return {"team": team, "season": season, "match": match, "matches": used,
+                "when": when, "phases": list(windows), "station": station,
                 "alliance": alliance if match else left, "field": self.geometry(season), "cell_m": HEAT_CELL_M,
                 "heat": np.round(heat, 2).tolist(), "trail": trail,
                 "routes": [r for r in routes if r["count"] >= 2][:5], "trips": len(drives),

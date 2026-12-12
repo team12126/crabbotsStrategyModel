@@ -15,7 +15,7 @@ from app.library import Library, label_of
 from frctrack.harvest.download import kept_video
 
 # What each step usually takes on an RTX 5080, seconds: for the progress bar and the time left.
-TYPICAL_S = {"download": 60, "camera": 90, "track": 480, "thorough": 820, "video": 150}
+TYPICAL_S = {"download": 60, "add": 60, "camera": 90, "track": 480, "thorough": 820, "video": 150}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -26,6 +26,8 @@ class Job:
     thorough: bool
     video: bool
     video_only: bool = False
+    source: str = ""               # the user's own video file, if that is what is to be processed
+    start_s: float | None = None    # when the match starts in it, if the user said
     state: str = "waiting"          # waiting, running, done, failed, cancelled
     step: str = ""
     error: str = ""
@@ -38,6 +40,12 @@ class Job:
 
 def failure_reason(log: str, kind: str) -> str:
     """One plain sentence from a step's output."""
+    if "cannot read the match clock" in log:
+        return ("The match clock could not be read from this video. If it has no scoreboard, use your file again "
+                "and enter when the match starts.")
+    if "no steady view of the field" in log:
+        return ("This video has no steady view of the whole field: the broadcast moves or switches cameras, "
+                "so robots cannot be tracked from it.")
     if kind == "camera":
         return "Automatic camera setup failed for this event. It needs field points marked by hand once."
     if "bot check" in log.lower() or "sign in to confirm" in log.lower():
@@ -79,6 +87,18 @@ class Jobs:
                 added.append(job.id)
             self._wake.notify_all()
         return added
+
+    def add_own(self, match: str, source: str, start_s: float | None, thorough: bool, video: bool) -> list[int]:
+        """Process the user's own video file as this match."""
+        with self._wake:
+            self.lib.run_dir(match)
+            if any(j.match == match and j.state in ("waiting", "running") for j in self.items):
+                return []
+            job = Job(next(self._ids), match, thorough, video, source=source, start_s=start_s)
+            job.plan = ["add", "camera", "thorough" if thorough else "track"] + (["video"] if video else [])
+            self.items.append(job)
+            self._wake.notify_all()
+        return [job.id]
 
     def cancel(self, job_id: int) -> None:
         with self._wake:
@@ -149,12 +169,16 @@ class Jobs:
         event = job.match.split("_")[0]
         if kind == "download":
             return [("Downloading the video", ["keep", "--matches", job.match])]
+        if kind == "add":
+            return [("Reading your video", ["add-video", "--match", job.match, "--video", job.source])]
         if kind == "camera":
-            return [("Setting up the camera", ["calibrate", "--match", job.match, "--t", "60", "--keypoints", "v2"]),
+            at = "60" if job.start_s is None else f"{job.start_s + 53:.0f}"      # a moment well into the match
+            return [("Setting up the camera", ["calibrate", "--match", job.match, "--t", at, "--keypoints", "v3b"]),
                     ("Refining the camera", ["refine-calibration", "--events", event])]
         if kind == "video":
             return [("Making the annotated video", ["render", "--run", str(self.lib.run_dir(job.match))])]
-        return [("Tracking robots", ["run", "--match", job.match, "--no-render",
+        start = [] if job.start_s is None else ["--match-start-s", f"{job.start_s:g}"]
+        return [("Tracking robots", ["run", "--match", job.match, "--no-render", *start,
                                      "--set", f"detection.tta={'true' if kind == 'thorough' else 'false'}"])]
 
     def _progress(self, j: Job, now: float) -> tuple[float, float]:
@@ -229,6 +253,9 @@ class Jobs:
                     if kind == "download":
                         ok = kept_video(self.lib.data, job.match) is not None
                     if label == "Refining the camera":
+                        ok = True
+                    # a camera already set up for the event may fit the user's video too
+                    if label == "Setting up the camera" and job.source and self.lib.calibrated(job.match.split("_")[0]):
                         ok = True
                     if not ok:
                         job.state, job.error = "failed", failure_reason(self.log(job.id), kind)
