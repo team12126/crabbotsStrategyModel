@@ -9,11 +9,17 @@ impact matter more than revenue. Co-founder and Sam both administer. FRC 401 Cop
 a design nobody has built. Everything under "What the code looks like today" was checked against the code on
 2026-12-12 (branch `main`, last commit `6f35da9`); re-check a line number before relying on it.
 
-**Done so far (branch `network-sharing`):** step 1 (`app/bundle.py`, sizes measured: about 1.1 MB a bundle) and the SQL of
-step 3 (`network/sql/001-003`, tested against a real Postgres by `tests/test_network_sql.py`, which needs
-`pip install pgserver psycopg2-binary`). Step 2's stamp is derived at export from `run_meta.json` (not written by the
-tracker, so `frctrack` need not import `app`). **Next: step 3's last part, creating the Supabase project with Sam and
-running the three SQL files there, then step 4 (`app/sync.py`).**
+**Done so far (branch `network-sharing`):** step 1 (`app/bundle.py`, sizes measured: about 1.1 MB a bundle) and step 3
+(`network/sql/001-004`, tested against a real Postgres by `tests/test_network_sql.py`, which needs
+`pip install pgserver psycopg2-binary`). **The SQL is applied to Sam's Supabase project**
+(`https://ncfkxqxltzqreplpjbch.supabase.co`, 2026-12-13, as migrations `network_001` to `network_004`) and smoke-tested there
+(sign-up, approval, visibility, no member status change; rolled back). The tables are empty: no teams, no admins yet.
+The public (anon) key is the one the app carries; get it with the Supabase MCP `get_publishable_keys` or the dashboard.
+Step 2's stamp is derived at export from `run_meta.json` (not written by the tracker, so `frctrack` need not import `app`).
+**Next: make Sam and the co-founder the first admins (sign up, then set `profiles.role = 'admin'` by hand in the SQL editor),
+set up sign-in (magic link or Google, redirect to `http://localhost:<port>/auth/callback`), then step 4 (`app/sync.py`).**
+Still to build: the server check that moves a bundle from `pending` to `accepted` (an Edge Function; until then an admin
+does it by hand), the sync, the UI and the admin page.
 
 **Ground rules**
 - Work on a branch, not `main`. Commit only when Sam asks.
@@ -30,7 +36,7 @@ running the three SQL files there, then step 4 (`app/sync.py`).**
 **Needs Sam's input before it is done:** the Supabase account and project, a sponsor or card for the paid plan,
 the exact usage-note text, and who the first admins' accounts are.
 
-Status: bundle export and the SQL are built; sync, UI and admin page are not. Written after reading `app/library.py`, `app/jobs.py`, `app/server.py`,
+Status: bundle export and the database are built; sync, UI, server check and admin page are not. Written after reading `app/library.py`, `app/jobs.py`, `app/server.py`,
 `app/settings.py`, `frctrack/run.py`, `frctrack/output/{writer,corrections,recording}.py`,
 `frctrack/analytics/{report,scouting}.py`, `frctrack/identity/schedule.py` and `frctrack/eval/sanity.py`.
 
