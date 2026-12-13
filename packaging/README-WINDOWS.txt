@@ -16,8 +16,10 @@ WHAT YOU NEED
   - About 8 GB for the program, 2 GB for the models and 1 GB for each match you process.
   - Nothing else: the program brings everything it needs, including the engine that draws its window. It does not use
     or need Microsoft Edge, Chrome or an internet connection.
-  - Internet is not needed to install or to process your own videos. It is only used to download a match from YouTube
-    or to look a match up on The Blue Alliance (an optional key, set in Settings).
+  - Internet is not needed to install or to process your own videos, and no Blue Alliance key is needed for them.
+    It is only used to download a match from YouTube or to look up a match that is not in the program's own list;
+    that one lookup needs a free Blue Alliance key (https://www.thebluealliance.com/account), which you give the
+    program through a user environment variable named TBA_API_KEY.
 
 
 INSTALL

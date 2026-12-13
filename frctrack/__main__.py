@@ -29,10 +29,16 @@ def _setup(args) -> Config:
 
 
 def _match_json(cfg: Config, match_key: str) -> dict | None:
-    """The Blue Alliance's match record (final score) for 3D replays; None when unavailable."""
+    """The Blue Alliance's match record (final score) for 3D replays; None when unavailable.
+
+    An uploaded video has no record there, and a missing API key is never a reason to stop."""
+    from frctrack.identity.schedule import own_record
+
+    if own_record(cfg.data, match_key) is not None:
+        return None
     try:
         return _tba(cfg).get(f"/match/{match_key}")
-    except Exception as e:  # noqa: BLE001  (no API key, offline: the replay just has no score)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (no API key, offline: the replay just has no score)
         logging.getLogger(__name__).warning("no TBA match record for %s: %s", match_key, e)
         return None
 
@@ -53,6 +59,19 @@ def _tba(cfg: Config):
     from frctrack.harvest.tba import TbaClient
 
     return TbaClient(cfg.tba, cfg.data / "tba_cache", env.tba_api_key())
+
+
+class _LazyTba:
+    """The Blue Alliance client, built only when something is actually asked of it, so a machine without
+    an API key can still process any match it has the teams of."""
+
+    def __init__(self, cfg: Config):
+        self._cfg, self._client = cfg, None
+
+    def get(self, *args, **kwargs):
+        if self._client is None:
+            self._client = _tba(self._cfg)
+        return self._client.get(*args, **kwargs)
 
 
 def year_report(manifest) -> str:
@@ -832,7 +851,7 @@ def cmd_run(args) -> None:
     year = int(args.match[:4])
     season = _seasons(args)[year]
     field = _field(args, year) if season.field else None
-    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _tba(cfg), cfg.data)
+    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _LazyTba(cfg), cfg.data)
     meta = run_match(cfg, season, field, schedule, Path(video), runs / args.match,
                      args.match_start_s, render=not args.no_render, save_crops=args.save_crops,
                      detector_name=args.detector)
