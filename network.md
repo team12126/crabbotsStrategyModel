@@ -100,8 +100,12 @@ Corrections are **baked in at upload** (apply `corrections.apply` and `apply_rec
 the manifest) instead of shipping `corrections.json`. Then a bundle is always what it claims to be, and nobody has
 to merge a stranger's swaps with their own.
 
-Size is not measured: the data folder on this computer was not available when this was written. **First task: take 10
-real run folders, build the bundle, and record the sizes.** Storage cost planning depends on that number.
+**Measured (2026-12-13, step 1 done):** 10 real runs (each a 2.5 minute match, all uploads) give bundles of
+**1.08 to 1.18 MB** each (about 1.1 MB), against about 19 MB for the whole run folder. `tracks.parquet`
+(unslimmed columns dropped, floats not rounded) is most of it. At 1.1 MB a bundle, 100 GB holds about 90,000
+bundles, so the Supabase Pro plan's storage is not the constraint. Bundle code: `app/bundle.py`
+(`export`, `unpack`); sizes: `scripts/bundle_sizes.py <runs>`. A bundle unpacked into a fresh `runs/` gives
+identical `Library.samples` and `score`. Not yet checked in the running app window.
 
 ### Version and quality stamp (needed so "best wins" works)
 
@@ -190,7 +194,7 @@ Both keep the user in control. Never publish an upload under a guessed key silen
 
 ## Open questions
 
-1. **Bundle size**: unknown until step 1. If a bundle is over a few MB, slim `tracks.parquet` further (round floats, drop `identity_confidence`).
+1. **Bundle size**: answered, about 1.1 MB. No further slimming needed.
 2. **Re-processing**: when the tracker improves, how do users learn their old reads are outdated? Probably a "newer version of this match is available" badge from the `pipeline` ranking, never automatic.
 3. **Sanity check on the server**: `eval/sanity.py` needs columns the slimmed bundle drops (`video_t_s`, `reacquired`). Either keep those few columns, or compute the speed check from `match_time_s` (it is there). Decide after the size measurement.
 4. **Event coverage**: `Library.events()` lists only events in the local `manifest.db`. A pulled match from an event the user's manifest lacks still appears under Results but not in the event lists. Probably acceptable; the manifest can also be shared later.
