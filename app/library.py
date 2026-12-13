@@ -488,8 +488,9 @@ class Library:
         return [{"team": t, "matches": n} for t, n in sorted(count.items())]
 
     def autonomous(self, team: int, season: int) -> dict:
-        """Every processed autonomous of a team, turned so that its own wall is on the left, and the routines
-        among the ones followed well enough to compare."""
+        """Every processed autonomous of a team as it was played (blue wall on the left, red wall on the right, as in
+        the video), and the routines among the ones followed well enough to compare. The routines are found with
+        the runs turned alike (own wall on the left) and given back on the side each alliance played them."""
         field = self.fields[season]
         left, auto_s = own_left_alliance(field), self.auto_s[season]
         runs = []
@@ -499,15 +500,20 @@ class Library:
             alliance = "red" if team in [int(t) for t in r["red"]] else "blue"
             s = self.samples(r["key"])[0]
             mine = s[s["team"] == team]
-            path = auto_path(mine["t"].to_numpy(), mirror(mine[["x", "y"]].to_numpy(), alliance, field, left), auto_s)
+            t, xy = mine["t"].to_numpy(), mine[["x", "y"]].to_numpy()
+            path = auto_path(t, xy, auto_s)
+            path["points"] = auto_path(t, mirror(xy, alliance, field, left), auto_s)["points"]
             runs.append({"match": r["key"], "label": r["label"], "event": r["event"], "alliance": alliance,
                          "routine": None, **path})
         full = [i for i, x in enumerate(runs)
                 if x["start"] and x["seen_s"] >= COMPLETE * auto_s and x["distance_m"] >= STAYED_M]
         routines = auto_routines([runs[i]["points"] for i in full], radius_m=1.0) if full else []
         for k, routine in enumerate(routines):
-            for m in routine.pop("members"):
+            members = routine.pop("members")
+            for m in members:
                 runs[full[m]]["routine"] = k
+            routine["sides"] = {a: np.round(mirror(np.asarray(routine["path"]), a, field, left), 2).tolist()
+                                for a in sorted({runs[full[m]]["alliance"] for m in members})}
         for x in runs:
             del x["points"]
         return {"team": team, "season": season, "auto_s": auto_s, "field": self.geometry(season),

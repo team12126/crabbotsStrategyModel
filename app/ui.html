@@ -460,7 +460,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     </div></div>
     <div class="box"><h2>What each page is for</h2><div class="body">
       <p><b>Results.</b> A video as a 3D replay on the real field, a heat map and paths of where each robot went, the score as the stream's counter showed it, and a picture to check the camera set-up by.</p>
-      <p><b>Autonomous.</b> The paths driven in autonomous. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
+      <p><b>Autonomous.</b> The paths driven in autonomous, drawn as they were played (blue wall on the left, red wall on the right, as in the video). <b>S</b> is where a robot started and <b>E</b> where it ended. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> One team over all its matches, drawn as if it always played from the left side.</p>
       <p><b>Rankings.</b> All teams side by side: their alliance's points and record, distance driven and speed, with a spreadsheet export.</p>
     </div></div>
@@ -1207,7 +1207,9 @@ async function openAuto() {
   const boxes = (byTeam ? [["routines", "Repeated routines"]] : []).concat([["marks", "Time marks on every path"]]);
   view.innerHTML = `<div class="mapwrap"><div class="mapcol"><div class="tools">
     ${boxes.map(([k, n]) => `<label><input type="checkbox" data-auto="${k}" ${autoShow[k] ? "checked" : ""}> ${n}</label>`).join("")}
-    <span class="dim">${byTeam ? "Squares are starting spots." : "Red alliance solid, blue alliance dashed."}</span></div>
+    <span class="dim">Red alliance solid, blue dashed.</span>
+    <span class="dim"><b style="display:inline-block;width:16px;height:16px;line-height:16px;border-radius:50%;background:#3ddc84;color:#000;text-align:center;border:1px solid #000;font-size:11px">S</b> start</span>
+    <span class="dim"><b style="display:inline-block;width:16px;height:16px;line-height:16px;border-radius:50%;background:#fff;color:#000;text-align:center;border:1px solid #000;font-size:11px">E</b> end</span></div>
     <div class="canvasbox"><canvas></canvas></div></div><div class="maplists"></div></div>`;
   const canvas = view.querySelector("canvas"), box = view.querySelector(".canvasbox"), lists = view.querySelector(".maplists");
   const status = r => !r.parts.length ? "no path" : r.distance_m < 1 ? "stayed put"
@@ -1219,7 +1221,7 @@ async function openAuto() {
       `<div class="pick ${state.autoPick === i ? "on" : ""}" tabindex="0" data-pick="${i}"><span class="line">
         <span>${byTeam ? esc(r.label) : `<span class="team ${r.alliance}">${r.team}</span>`}</span><span class="dim">${status(r)}</span></span>
         <small>${byTeam ? esc(r.event) + " · " : ""}${r.parts.length ? `${r.distance_m.toFixed(1)} m · seen ${Math.round(r.seen_s)}/${secs} s` : "not followed, or number not read"}</small></div>`).join("")
-      || "<p>No processed match.</p>") + `<p style="margin-top:8px">${byTeam ? "Turned so the team's own wall is on the left." : "Drawn as played."} A gap means the robot was not followed or not identified there. A straight stretch can be the tracker bridging a moment it was hidden.</p>`;
+      || "<p>No processed match.</p>") + `<p style="margin-top:8px">Drawn as played: the blue wall on the left, the red wall on the right, as in the video. S is where the robot started, E where it ended (no S when it was first seen after 3 s). A gap means the robot was not followed or not identified there. A straight stretch can be the tracker bridging a moment it was hidden.</p>`;
     lists.querySelectorAll("[data-pick]").forEach(el => el.onclick = el.onkeydown = ev => {
       if (ev.type !== "click" && ev.key !== "Enter") return;
       state.autoPick = state.autoPick === +el.dataset.pick ? null : +el.dataset.pick; renderLists(); redraw(); });
@@ -1231,22 +1233,28 @@ async function openAuto() {
 }
 function drawAuto(canvas, box, d, items, byTeam) {
   const F = fieldBase(canvas, box, d.field), { c, X, Y, line, head, tag } = F, pick = state.autoPick;
-  F.outline(byTeam ? ["OWN WALL", "OPPONENT WALL"] : ["BLUE WALL", "RED WALL"]);
+  F.outline(["BLUE WALL", "RED WALL"]);
   const order = items.map((_, i) => i).sort((a, b) => (a === pick) - (b === pick));          // the picked one on top
+  const lit = i => items[i].parts.length && (pick === null || pick === i);
+  const endOf = r => r.parts[r.parts.length - 1].slice(-1)[0];
+  const before = (pts, m) => { let run = 0, i = pts.length - 1; while (i > 0 && run < m) { run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); i--; } return pts.slice(0, i + 1); };
+  const disc = (p, letter, fill) => {                       // S where a path starts, E where it ends
+    const x = X(p[0]), y = Y(p[1]);
+    c.beginPath(); c.arc(x, y, 9, 0, 7); c.fillStyle = fill; c.fill(); c.lineWidth = 2; c.strokeStyle = "#000"; c.stroke();
+    c.fillStyle = "#000"; c.font = "700 11px Consolas, monospace"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(letter, x, y + 0.5); c.textBaseline = "alphabetic";
+  };
   for (const i of order) {
     const r = items[i];
     if (!r.parts.length) continue;
-    const own = r.alliance === "red" ? "#e62828" : "#1e78e6", lit = r.alliance === "red" ? "#ff8a8a" : "#7db4ff";
-    const ink = pick === i ? (byTeam ? "#fff" : lit) : pick !== null ? "#3a3a3a" : byTeam ? "#a8a8a8" : own;
-    const width = pick === i ? 3.5 : byTeam ? 1.5 : 2;
-    for (const part of r.parts) line(part, width, ink, !byTeam && r.alliance === "blue" ? [7, 5] : null);
-    const last = r.parts[r.parts.length - 1];
-    if (r.distance_m >= 1) head(last, ink);
-    if (r.start) { c.fillStyle = ink; c.strokeStyle = "#000"; c.lineWidth = 2; c.strokeRect(X(r.start[0]) - 4, Y(r.start[1]) - 4, 8, 8); c.fillRect(X(r.start[0]) - 4, Y(r.start[1]) - 4, 8, 8); }
+    const own = r.alliance === "red" ? "#e62828" : "#1e78e6", bright = r.alliance === "red" ? "#ff8a8a" : "#7db4ff";
+    const ink = pick === i ? bright : pick !== null ? "#3a3a3a" : own;
+    const width = pick === i ? 3.5 : 2;
+    for (const part of r.parts) line(part, width, ink, r.alliance === "blue" ? [7, 5] : null);
+    if (r.distance_m >= 1) { const cut = before(r.parts[r.parts.length - 1], 1.0); if (cut.length > 1) head(cut, ink); }   // the way it went, a metre before the end
   }
   if (byTeam && pick === null && autoShow.routines) d.routines.forEach((r, i) => {
     if (r.count < 2) return;
-    line(r.path, 2 + Math.min(3, r.count * 0.5), "#fff"); F.arrow(r.path, "A" + (i + 1)); });
+    for (const path of Object.values(r.sides)) { line(path, 2 + Math.min(3, r.count * 0.5), "#fff"); F.arrow(path, "A" + (i + 1)); } });
   for (const i of order) {
     const r = items[i];
     if (!r.parts.length || !(pick === i || (pick === null && autoShow.marks))) continue;
@@ -1256,11 +1264,16 @@ function drawAuto(canvas, box, d, items, byTeam) {
       c.fillStyle = "#fff"; c.font = "10px Consolas, monospace"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(String(m.s), x, y + 0.5); c.textBaseline = "alphabetic";
     }
   }
-  if (!byTeam) for (const i of order) {                       // team numbers at the end of each path
-    const r = items[i];
-    if (!r.parts.length || (pick !== null && pick !== i)) continue;
-    const end = r.parts[r.parts.length - 1].slice(-1)[0];
-    tag(X(end[0]), Y(end[1]) - 15, String(r.team), r.alliance === "red" ? "#e62828" : "#1e78e6");
+  for (const i of order) {                                   // the start and the end, on top of everything
+    if (!lit(i)) continue;
+    const r = items[i], end = endOf(r);
+    if (r.start) disc(r.start, "S", "#3ddc84");
+    disc(end, "E", "#ffffff");
+    if (!byTeam) tag(X(end[0]), Y(end[1]) - 21, String(r.team), r.alliance === "red" ? "#e62828" : "#1e78e6");      // whose robot it is
+    if (pick === i) {
+      if (r.start) tag(X(r.start[0]), Y(r.start[1]) + 20, "START", "#1f9d57");
+      tag(X(end[0]), Y(end[1]) + 20, "END", "#666");
+    }
   }
 }
 window.addEventListener("resize", () => redraw && redraw());

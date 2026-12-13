@@ -419,3 +419,22 @@ def test_an_upload_without_teams_first_has_its_teams_read_from_the_scoreboard(tm
     assert plans[typed] == ["add", "camera", "track"]
     label, args = jobs._commands(jobs.items[0], "teams")[0]
     assert args[:3] == ["read-teams", "--match", bare]
+
+
+def test_a_teams_autonomous_is_drawn_as_it_was_played(tmp_path):
+    field = load_field(Path(__file__).resolve().parents[1] / "config" / "fields", 2026, "2026.yaml")
+    key = "2026test_qm1"
+    run = tmp_path / key
+    run.mkdir(parents=True)
+    t = np.arange(0, 60, 0.1)
+    pd.DataFrame({"frame": np.arange(len(t)), "match_time_s": t, "team": 111, "alliance": "red",
+                  "x_m": 13.0 - 4.0 * np.minimum(t, 5) / 5, "y_m": 2.0, "pos_source": 0}).to_parquet(run / "tracks.parquet")
+    (run / "run_meta.json").write_text(json.dumps({"space": "field", "schedule": {"red": [111, 2, 3], "blue": [4, 5, 6]},
+                                                   "clock": {"auto_s": 20.0}}))
+    lib = Library.__new__(Library)
+    lib.runs, lib.fields, lib._cache, lib.auto_s, lib.data, lib.root = tmp_path, {2026: field}, {}, {2026: 20.0}, tmp_path, tmp_path
+    got = lib.autonomous(111, 2026)
+    mine = got["runs"][0]
+    assert mine["alliance"] == "red" and np.allclose(mine["start"], [13.0, 2.0], atol=0.1)      # on the red side, as in the video
+    assert mine["parts"][-1][-1][0] < mine["start"][0]                                             # it drove toward the middle
+    assert np.allclose(got["routines"][0]["sides"]["red"][0], [13.0, 2.0], atol=0.2)               # the routine is shown where it was driven
