@@ -28,6 +28,22 @@ LEVELS = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
 HZ = 5.0                      # positions are looked at this often
 HEAT_CELL_M = 0.25
 MOVING_MPS = 0.5              # slower than this (over a second) a robot counts as staying put
+DATA_README = """Crabbots Scout: the data of {matches} match(es), as plain files for your own charts and scripts.
+
+positions.csv   Where each robot was, 10 times a second, while it was seen (or between two sightings).
+                match, time_s (seconds from the start of autonomous), team, alliance, x_m, y_m
+teams.csv       One row per robot: share_of_match_followed (0 to 1), driven_while_followed_m, fast_driving_mps.
+autonomous.csv  One row per robot: where its autonomous started (empty when it was first seen after 3 s) and ended,
+                how far it drove (driven_m) and for how many seconds it was seen (seen_s).
+score.csv       The score as the stream's counter showed it: match, time_s, red, blue (empty when it could not be read).
+
+Positions are in metres in the field's own frame as the app draws it: the origin is the corner of the blue alliance
+wall at the bottom of the maps, x runs toward the red wall and y across the field, so the blue wall is at x = 0
+and the red wall at x = length. Field sizes:
+{sizes}
+Every file starts with a "match" column, so files of different matches can be put one under the other.
+"""
+
 START_BY_S = 3.0              # an autonomous first seen later than this has no known starting spot
 MARK_EVERY_S = 5              # time marks along an autonomous path
 STAYED_M = 1.0                # driving less than this in autonomous counts as staying put
@@ -383,6 +399,52 @@ class Library:
             "against": "opponent_points_per_match", "counted": "matches_with_a_score", "won": "share_of_matches_won",
         }).to_csv(f, index=False)
         return f
+
+    # ---- the data as plain files, for a team's own charts and scripts -------------------------------------------
+    def data_tables(self, key: str) -> dict[str, pd.DataFrame]:
+        """One match as four tables a spreadsheet or a script can read (what each column is: DATA_README)."""
+        info = self.match_summary(key)
+        if not info["on_field"]:
+            raise ValueError("This match was not placed on the field, so there are no positions to save.")
+        s, _ = self.samples(key)
+        positions = pd.DataFrame({"match": key, "time_s": s["t"].round(2), "team": s["team"], "alliance": s["alliance"],
+                                  "x_m": s["x"].round(3), "y_m": s["y"].round(3)}).sort_values(["time_s", "team"])
+        teams = pd.DataFrame([{"match": key, "team": t["team"], "alliance": t["alliance"], "share_of_match_followed": t["followed"],
+                               "driven_while_followed_m": t["distance_m"], "fast_driving_mps": t["speed_mps"]} for t in info["teams"]],
+                             columns=["match", "team", "alliance", "share_of_match_followed", "driven_while_followed_m", "fast_driving_mps"])
+        auto = []
+        for r in self.match_autonomous(key)["robots"]:
+            start, end = r["start"] or [None, None], r["parts"][-1][-1] if r["parts"] else [None, None]
+            auto.append({"match": key, "team": r["team"], "alliance": r["alliance"], "start_x_m": start[0], "start_y_m": start[1],
+                         "end_x_m": end[0], "end_y_m": end[1], "driven_m": r["distance_m"], "seen_s": r["seen_s"]})
+        f = self.run_dir(key) / "scores.csv"
+        score = (pd.read_csv(f).sort_values("match_time_s").rename(columns={"match_time_s": "time_s"}) if f.exists()
+                 else pd.DataFrame(columns=["time_s", "red", "blue"]))
+        score.insert(0, "match", key)
+        return {"positions": positions, "teams": teams,
+                "autonomous": pd.DataFrame(auto, columns=["match", "team", "alliance", "start_x_m", "start_y_m", "end_x_m", "end_y_m",
+                                                          "driven_m", "seen_s"]),
+                "score": score}
+
+    def write_data(self, folder: Path, keys: list[str]) -> Path:
+        """The tables of these matches as .csv files, one file per table, with a README, in `folder`."""
+        tables = [self.data_tables(k) for k in keys]
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("positions", "teams", "autonomous", "score"):
+            pd.concat([t[name] for t in tables]).to_csv(folder / f"{name}.csv", index=False)
+        sizes = "\n".join(f"  {y}: {self.fields[y].length} m long (x) by {self.fields[y].width} m wide (y)"
+                          for y in sorted({int(k[:4]) for k in keys}))
+        (folder / "README.txt").write_text(DATA_README.format(sizes=sizes, matches=len(keys)), encoding="utf-8")
+        return folder
+
+    def export_match(self, key: str) -> Path:
+        return self.write_data(self.data / "exports" / f"match_{key}", [key])
+
+    def export_all(self) -> Path:
+        keys = [r["key"] for r in sorted(self.results(), key=lambda r: match_order(r["key"])) if r["on_field"]]
+        if not keys:
+            raise ValueError("No processed match has been placed on the field yet.")
+        return self.write_data(self.data / "exports" / "all_matches", keys)
 
     # ---- how a team moves --------------------------------------------------------------------------------------
     def geometry(self, season: int) -> dict:

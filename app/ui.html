@@ -182,6 +182,7 @@ td button.small { padding: 1px 7px; margin-left: 8px; font-size: 11px; }
 #queue .pagebody { grid-template-rows: 1fr 240px; }
 pre { font: 11px/1.5 var(--mono); color: var(--mid); white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; }
 
+.menuopts { display: grid; gap: 6px; } .menuopts label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 /* ---- Results, Teams, Autonomous */
 #results .pagebody, #teams .pagebody, #auto .pagebody { grid-template-columns: 270px 1fr; }
 .maplists .pick { display: block; width: 100%; padding: 5px 12px; cursor: pointer; border-left: 2px solid transparent; font: 12px var(--mono); }
@@ -280,7 +281,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     <h5>Process</h5>
     <a href="#upload" data-tab="upload"><i data-icon="upload"></i><span>Upload video</span></a>
     <a href="#queue" data-tab="queue"><i data-icon="queue"></i><span>Queue</span><b id="qcount" hidden></b></a>
-    <h5>Review</h5>
+    <h5 id="nav-review">Review</h5>
     <a href="#results" data-tab="results"><i data-icon="play"></i><span>Results</span></a>
     <a href="#teams" data-tab="teams"><i data-icon="team"></i><span>Teams</span></a>
     <a href="#auto" data-tab="auto"><i data-icon="route"></i><span>Autonomous</span></a>
@@ -445,6 +446,10 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
         <div class="box"><h2>Folders</h2><div class="body"><div class="folders" id="st-folders"></div>
           <div id="st-move" hidden><p class="dim" style="margin:12px 0 4px">Use another folder for videos and results from the next start. Existing files are not moved.</p>
             <div class="formrow"><input type="text" id="st-data-new" placeholder="D:\Scout data" aria-label="New data folder"><button id="st-data-set">Use this folder</button></div></div></div></div>
+        <div class="box"><h2>Menu</h2><div class="body"><p class="dim" style="margin:0 0 8px">Choose which pages the menu shows. A hidden page can still be opened from a link.</p>
+          <div id="st-menu" class="menuopts"></div></div></div>
+        <div class="box"><h2>Your own charts</h2><div class="body"><p class="dim" style="margin:0 0 8px">Every robot's position over time, the scores and the team figures of all processed matches as spreadsheet files (.csv), to use in your own charts and scripts. For one match, press Save data on its Results page.</p>
+          <button id="st-data-all">Save data of all matches</button></div></div>
         <div class="box"><h2>This app</h2><div class="body"><dl class="kv" id="st-about"></dl></div></div>
       </div>
     </div>
@@ -463,6 +468,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
       <p><b>Autonomous.</b> The paths driven in autonomous, drawn as they were played (blue wall on the left, red wall on the right, as in the video). <b>S</b> is where a robot started and <b>E</b> where it ended. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> One team over all its matches, drawn as if it always played from the left side.</p>
       <p><b>Rankings.</b> All teams side by side: their alliance's points and record, distance driven and speed, with a spreadsheet export.</p>
+      <p><b>Your own charts.</b> Not everyone wants the same numbers. <b>Save data</b> on a Results page (and <b>Save data of all matches</b> in Settings) writes where every robot was over time, the scores and the team figures as .csv files with a README, ready for a spreadsheet or your own scripts. In Settings, Menu, you choose which pages the menu shows.</p>
     </div></div>
     <div class="box"><h2>Reading the map</h2><div class="body">
       <p><b>Brightness</b> is time spent: the whiter the area, the longer the robot was there.</p>
@@ -725,9 +731,25 @@ async function showSettings() {
     + folder("logs", "Logs", s.data + "\\app\\logs") + folder("program", "Program", s.program);
   $("st-folders").querySelectorAll("[data-open]").forEach(b => b.onclick = () => api("/api/open", { what: b.dataset.open }).catch(e => toast(e.message)));
   $("st-move").hidden = !s.can_move_data;
+  renderMenuOptions();
   $("st-about").innerHTML = [["Version", s.version], ["Graphics card", $("gpu").textContent || "none found"], ["Seasons", s.seasons.join(", ")],
     ["Matches processed", state.overview ? state.overview.matches : "–"]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
 }
+const MENU = [["results", "Results"], ["teams", "Teams"], ["auto", "Autonomous"], ["rankings", "Rankings"]];     // the pages a team may hide
+function menuHidden() { try { return JSON.parse(localStorage.getItem("scout-menu-hidden") || "[]"); } catch { return []; } }
+function applyMenu() {
+  const off = menuHidden();
+  document.querySelectorAll("#side nav a[data-tab]").forEach(a => { a.hidden = off.includes(a.dataset.tab); });
+  $("nav-review").hidden = MENU.every(([t]) => off.includes(t));
+}
+function renderMenuOptions() {
+  const off = menuHidden();
+  $("st-menu").innerHTML = MENU.map(([t, name]) => `<label><input type="checkbox" data-menu="${t}" ${off.includes(t) ? "" : "checked"}> ${name}</label>`).join("");
+  $("st-menu").querySelectorAll("[data-menu]").forEach(c => c.onchange = () => {
+    const now = new Set(menuHidden()); c.checked ? now.delete(c.dataset.menu) : now.add(c.dataset.menu);
+    localStorage.setItem("scout-menu-hidden", JSON.stringify([...now])); applyMenu(); });
+}
+$("st-data-all").onclick = () => api("/api/export_data", {}).then(r => toast("Saved in " + r.folder), e => toast(e.message));
 $("st-data-set").onclick = async () => {
   try { await api("/api/settings", { data_dir: $("st-data-new").value }); toast("Saved. The app will use that folder the next time it starts."); }
   catch (e) { toast(e.message); }
@@ -873,8 +895,11 @@ async function openMatch(key) {
     ${m.placed != null && m.placed < 0.9 ? `<span class="tag" title="Where the camera view could not be matched to the field there are no positions">CAMERA PLACED IN ${Math.round(m.placed * 100)}% OF THE VIDEO</span>` : ""}
     <span class="actions"><span class="seg">${views.map(([v, t]) => `<button class="${v === state.view ? "on" : ""}" data-go="results/${esc(key)}/${v}">${t}</button>`).join("")}</span>
     ${m.teams.length ? `<button id="r-fixbtn" title="Put swapped team numbers right">Fix numbers${m.fixes.length ? " (" + m.fixes.length + ")" : ""}</button>` : ""}
+    <button id="r-data" title="Saves where every robot was, the score and the team figures of this match as spreadsheet files, and opens the folder">Save data</button>
     <button id="r-folder" title="Spreadsheet (tracks.csv), video and other files of this match">Open folder</button></span>`;
   $("r-folder").onclick = () => api("/api/folder", { key });
+  $("r-data").onclick = () => api("/api/export_data", { key }).then(r => toast("Saved in " + r.folder), e => toast(e.message));
+  $("r-data").hidden = !m.on_field;
   fixBar(key, m);
   $("r-summary").hidden = !m.teams.length || state.view === "replay";   // the 3D replay needs the whole height
   $("r-teams").innerHTML = m.teams.map(t => `<tr><td>${chips([t.team], t.alliance, m.season)}</td><td class="t-${t.alliance}">${t.alliance.toUpperCase()}</td>
@@ -1283,6 +1308,7 @@ window.addEventListener("resize", () => redraw && redraw());
 (async () => {
   try {
     await waitForSetup();
+    applyMenu();
     state.seasons = await api("/api/seasons");
     const o = await api("/api/overview");
     $("gpu").textContent = o.gpu || "NO GPU FOUND";

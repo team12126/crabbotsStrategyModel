@@ -438,3 +438,19 @@ def test_a_teams_autonomous_is_drawn_as_it_was_played(tmp_path):
     assert mine["alliance"] == "red" and np.allclose(mine["start"], [13.0, 2.0], atol=0.1)      # on the red side, as in the video
     assert mine["parts"][-1][-1][0] < mine["start"][0]                                             # it drove toward the middle
     assert np.allclose(got["routines"][0]["sides"]["red"][0], [13.0, 2.0], atol=0.2)               # the routine is shown where it was driven
+
+
+def test_the_data_can_be_saved_as_plain_files_for_ones_own_charts(tmp_path):
+    lib = _library(tmp_path)
+    key = "2026test_qm1"
+    (tmp_path / key / "scores.csv").write_text("match_time_s,red,blue\n0,0,0\n30,12,5\n")
+    folder = lib.export_match(key)
+    assert sorted(p.name for p in folder.iterdir()) == ["README.txt", "autonomous.csv", "positions.csv", "score.csv", "teams.csv"]
+    pos = pd.read_csv(folder / "positions.csv")
+    assert list(pos.columns) == ["match", "time_s", "team", "alliance", "x_m", "y_m"] and set(pos["team"]) == {111}
+    assert pos["time_s"].is_monotonic_increasing and pos["x_m"].between(12, 14).all()          # as played: red robot on the red side
+    assert list(pd.read_csv(folder / "score.csv").iloc[-1]) == [key, 30.0, 12, 5]
+    assert pd.read_csv(folder / "teams.csv")["team"].tolist()[:1] == [111]
+    assert "16.541" in (folder / "README.txt").read_text()                                      # the size of the field is written down
+    both = lib.export_all()                                                                      # all matches in one set of files
+    assert set(pd.read_csv(both / "positions.csv")["match"]) == {"2026test_qm1", "2026test_qm2"}

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from app import __version__, health, settings
 from app.jobs import NO_WINDOW, Jobs
-from app.library import EVENT_KEY, Library
+from app.library import EVENT_KEY, MATCH_KEY, Library
 from frctrack.calibration.reference import load_references
 from frctrack.ingest.importing import SUFFIXES
 from frctrack.output import camera_check, fieldmodel
@@ -247,6 +247,13 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> Threadi
             f = lib.export_rankings(int(body["season"]), event)
             os.startfile(f.parent)                   # noqa: S606  (the app's own exports folder, in Explorer)
             return {"file": str(f)}
+        if path == "/api/export_data":                     # every number of a match (or of all) as files, for a team's own tools
+            key = body.get("key") or None
+            if key and not MATCH_KEY.fullmatch(key):
+                raise ValueError("not a match")
+            f = lib.export_match(key) if key else lib.export_all()
+            os.startfile(f)                          # noqa: S606  (the app's own exports folder, in Explorer)
+            return {"folder": str(f)}
         if path == "/api/folder":
             folder = lib.run_dir(body["key"])
             if not folder.is_dir():
