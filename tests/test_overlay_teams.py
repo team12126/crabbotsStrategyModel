@@ -1,5 +1,8 @@
 """Reading the six teams of a match off the broadcast scoreboard: the voting over the frames read."""
-from frctrack.ingest.overlay_teams import vote
+import numpy as np
+
+from frctrack.ingest import overlay_teams
+from frctrack.ingest.overlay_teams import read_frame, vote
 
 BLUE, RED = (4646, 67, 1771), (6838, 3005, 75)
 
@@ -60,3 +63,40 @@ def test_a_constant_junk_digit_beside_the_real_places_is_not_a_team():
 def test_a_number_the_overlay_itself_shows_is_never_taken_for_a_team():
     junk = [_frame(blue=(4646, 67, 100)) for _ in range(10)]          # 100 beside the real numbers in every frame
     assert vote(junk) is None
+
+
+class _Clock:
+    _box = (602, 42, 678, 83)          # where the clock is in a 1280x720 picture
+
+
+def _line(x, text, digit=0.58, height=30):
+    """What the text reader returns for a line: its corners (in the magnified strip), the text and a confidence."""
+    width = x + digit * len(text) * height
+    return ([[x, 40], [width, 40], [width, 40 + height], [x, 40 + height]], text, 0.95)
+
+
+def _read(monkeypatch, lines, known):
+    monkeypatch.setattr(overlay_teams, "_ENGINE", lambda image, use_cls=False: (lines, None))
+    return read_frame(_Clock, np.zeros((720, 1280, 3), np.uint8), known)
+
+
+def test_numbers_beside_the_clock_are_read_left_and_right_of_it(monkeypatch):
+    got = _read(monkeypatch, [_line(700, "3313"), _line(1560, "858")], {3313, 858})
+    assert [n for _, n, _ in got["left"]] == [3313] and [n for _, n, _ in got["right"]] == [858]
+
+
+def test_a_title_with_numbers_in_it_is_not_a_team(monkeypatch):
+    # "Qualification 30 of 127" above the scoreboard: 127 is a team number too
+    got = _read(monkeypatch, [_line(1390, "Qualification30of127", digit=0.6), _line(1560, "858")], {858, 127, 30})
+    assert [n for _, n, _ in got["right"]] == [858]
+
+
+def test_two_numbers_read_as_one_line_are_not_taken_for_a_team(monkeypatch):
+    # "166 <logo> 67" read as "16667": 6667 is a team, but the line is wider than the cell of one team
+    got = _read(monkeypatch, [_line(1700, "16667", digit=1.09), _line(1560, "858")], {858, 6667})
+    assert [n for _, n, _ in got["right"]] == [858]
+
+
+def test_a_logo_read_as_a_letter_before_the_number_does_not_hide_it(monkeypatch):
+    got = _read(monkeypatch, [_line(1560, "9R1706", digit=0.62)], {1706})
+    assert [n for _, n, _ in got["right"]] == [1706]

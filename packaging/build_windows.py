@@ -476,6 +476,7 @@ def smoke(out: Path) -> None:
     env.pop("PYTHONHOME", None)
     code = ("import sys, torch, cv2, ultralytics, easyocr, transformers, pandas, pyarrow, scipy, sklearn, lightgbm, yt_dlp, "
             "shapely, skimage, matplotlib, app, frctrack, frctrack.__main__; "
+            "from rapidocr_onnxruntime import RapidOCR; RapidOCR(); "
             "print(sys.version.split()[0], 'torch', torch.__version__, 'cuda', torch.cuda.is_available())")
     r = subprocess.run([str(py), "-c", code], cwd=out, env=env, capture_output=True, text=True)
     say("smoke: " + (r.stdout.strip() or r.stderr.strip()[-1500:]))

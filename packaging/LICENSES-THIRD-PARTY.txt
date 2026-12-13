@@ -23,6 +23,9 @@ Machine learning libraries
   Hugging Face transformers, tokenizers, safetensors, huggingface_hub, accelerate: Apache-2.0.
   EasyOCR (reads the match clock and the score) and its CRAFT detector and English recogniser models: Apache-2.0,
   https://github.com/JaidedAI/EasyOCR .
+  RapidOCR (reads the team numbers on the scoreboard) with the PP-OCR detection and recognition models from
+  PaddleOCR, and ONNX Runtime (MIT): Apache-2.0, https://github.com/RapidAI/RapidOCR and
+  https://github.com/PaddlePaddle/PaddleOCR .
   LightGBM: MIT. scikit-learn, scikit-image, SciPy, NumPy, pandas, pyarrow (Apache-2.0), OpenCV (Apache-2.0),
   Shapely (BSD-3-Clause), matplotlib, pupil-apriltags (BSD-2-Clause): their own permissive licences.
 

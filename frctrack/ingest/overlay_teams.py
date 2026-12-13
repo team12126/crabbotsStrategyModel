@@ -1,14 +1,15 @@
 """The six teams of a match, read from the broadcast overlay.
 
 The FMS overlay shows each alliance's three team numbers in small digits beside the score and the clock. With the
-clock found as it is shown during the match (overlay_score.find_clock), a strip around it is read with EasyOCR
-(digits only) at a number of moments of the match. Per side of the clock the numbers that are smaller than the score
-(which is as large as the clock) and keep showing up are that alliance's teams; which alliance it is comes from the
-colour behind the digits. A number read in a few frames only (a robot icon, a flash of something else) is ignored.
-When fewer than three teams are found on a side the answer is "unknown", never a guess.
+clock found as it is shown during the match (overlay_score.find_clock), a strip around it is read with RapidOCR (the
+PP-OCR text reader, which runs here on the CPU) at a number of moments of the match. Per side of the clock the numbers
+that are smaller than the score (which is as large as the clock) and keep showing up are that alliance's teams; which
+alliance it is comes from the colour behind the digits. A number read in a few frames only (a robot icon, a flash of
+something else) is ignored. When fewer than three teams are found on a side the answer is "unknown", never a guess.
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -20,10 +21,11 @@ from frctrack.ingest.overlay_score import _alliance, find_clock
 from frctrack.ingest.video import VideoReader
 
 REACH = 8.0                  # how far beside the clock to look, in clock widths
-CHUNK, STRIDE = 4.5, 2.25    # the strip is read in overlapping pieces this wide, moved on by this much (clock widths)
-SCALES = (2, 3)              # ... each piece at these magnifications: a logo next to a number can throw a wide strip off
+SCALE = 2                    # the strip is read at this magnification
 SMALL = (0.25, 0.75)         # a team number's height as a share of the clock's: the score is as large as the clock
 MIN_CONF = 0.6               # weaker readings are junk (a logo, a sliver of a digit)
+MAX_WIDTH = 0.9              # a team's number fits its cell, which is about as wide as the clock (0.89-0.99 of it); wider is two numbers run together
+MAX_LETTERS = 3              # a line with more letters is a title ("Qualification 30 of 127"), not a team number; a logo adds one or two
 SUSPECT = {1, 8, 100, 360}   # numbers the overlay itself shows (counters, icons) and the reader takes for teams
 SEEN_SHARE = 0.35            # a team number must be read in this share of the frames that show any
 SURE_SHARE = 0.7             # ... and an unknown number (no team has it yet) in this share
@@ -44,10 +46,21 @@ def resolve(text: str, known: set[int] | None) -> int | None:
     return int(text) if len(text) <= 5 else None
 
 
+_ENGINE = None
+
+
+def _engine():
+    """The text reader, made when first needed (it takes a moment to load)."""
+    global _ENGINE
+    if _ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _ENGINE = RapidOCR()
+    return _ENGINE
+
+
 def read_frame(timer: TimerReader, image: np.ndarray, known: set[int] | None = None) -> dict[str, list[tuple[float, int, str | None]]]:
-    """{"left"|"right": [(x, number, alliance colour or None)]} for the small numbers each side of the clock.
-    Every number is read several times (pieces of the strip that overlap, at two magnifications) and takes the
-    reading most of them agree on."""
+    """{"left"|"right": [(x, number, alliance colour or None)]} for the small numbers each side of the clock
+    (`timer` has found the clock: it holds where the clock is in the picture)."""
     out: dict[str, list] = {"left": [], "right": []}
     if timer._box is None:
         return out
@@ -57,50 +70,28 @@ def read_frame(timer: TimerReader, image: np.ndarray, known: set[int] | None = N
     text_h = h / 1.3                                       # the clock box carries 15% padding on each side
     H, W = image.shape[:2]
     by1, by2 = int(max(0, y1 - 0.5 * h)), int(min(H, y2 + 0.5 * h))
-    lo, hi = max(0.0, x1 - REACH * w), min(float(W), x2 + REACH * w)
-    reads = []                                             # (x, number, confidence, box in the picture)
-    start = lo
-    while start < hi:
-        end = min(hi, start + CHUNK * w)
-        piece = image[by1:by2, int(start):int(end)]
-        for scale in SCALES:
-            big = cv2.resize(piece, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-            for box, text, conf in timer._reader.readtext(big, allowlist="0123456789", detail=1):
-                left, right = box[0][0], box[2][0]
-                if left < 4 or right > big.shape[1] - 4:     # cut by the edge of this piece: another piece has it whole
-                    continue
-                number = resolve(text, known) if conf >= MIN_CONF else None
-                if number is None:
-                    continue
-                height = (box[2][1] - box[0][1]) / scale
-                if not SMALL[0] * text_h <= height <= SMALL[1] * text_h:
-                    continue
-                orig = (start + left / scale, by1 + box[0][1] / scale, start + right / scale, by1 + box[2][1] / scale)
-                reads.append(((orig[0] + orig[2]) / 2, number, float(conf), orig))
-        if end >= hi:
-            break
-        start += STRIDE * w
-    reads.sort(key=lambda r: r[0])
-    group: list = []
-
-    def close() -> None:
-        weight: Counter = Counter()
-        for _, n, c, _ in group:
-            weight[n] += c
-        number = weight.most_common(1)[0][0]
-        mine = [r for r in group if r[1] == number]
-        cx = float(np.mean([r[0] for r in mine]))
-        side = "left" if cx < x1 else "right" if cx > x2 else None
-        if side:
-            out[side].append((cx, number, _alliance(image, mine[0][3])))
-
-    for r in reads:
-        if group and r[0] - group[0][0] > 0.3 * w:
-            close()
-            group = []
-        group.append(r)
-    if group:
-        close()
+    lo, hi = int(max(0.0, x1 - REACH * w)), int(min(float(W), x2 + REACH * w))
+    big = cv2.resize(image[by1:by2, lo:hi], None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_CUBIC)
+    found, _ = _engine()(big, use_cls=False)
+    for points, text, score in found or []:
+        if float(score) < MIN_CONF:
+            continue
+        left, right = min(p[0] for p in points), max(p[0] for p in points)
+        top, bottom = min(p[1] for p in points), max(p[1] for p in points)
+        if not SMALL[0] * text_h <= (bottom - top) / SCALE <= SMALL[1] * text_h:
+            continue
+        if sum(c.isalpha() for c in text) > MAX_LETTERS or (right - left) / SCALE > MAX_WIDTH * w:
+            continue
+        for part in re.finditer(r"\d+", text):             # the numbers in a line of text, each at its place in the line
+            a, b = left + (right - left) * part.start() / len(text), left + (right - left) * part.end() / len(text)
+            number = resolve(part.group(), known)
+            if number is None:
+                continue
+            ox1, ox2 = lo + a / SCALE, lo + b / SCALE
+            cx = (ox1 + ox2) / 2
+            side = "left" if cx < x1 else "right" if cx > x2 else None
+            if side:
+                out[side].append((cx, number, _alliance(image, (ox1, by1 + top / SCALE, ox2, by1 + bottom / SCALE))))
     return out
 
 
