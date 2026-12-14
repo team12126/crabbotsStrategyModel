@@ -74,6 +74,7 @@ class Jobs:
         self._wake = threading.Condition()
         self._proc: subprocess.Popen | None = None
         self._closed = False
+        self.on_done = None                  # called with the match key when a job finishes well (app/sync.py hooks in here)
         threading.Thread(target=self._work, daemon=True).start()
 
     # ---- what the screens ask for -------------------------------------------------------------------------------
@@ -83,8 +84,8 @@ class Jobs:
             busy = {j.match for j in self.items if j.state in ("waiting", "running")}
             for m in matches:
                 self.lib.run_dir(m)                          # refuses anything that is not a match key
-                if m in busy:
-                    continue
+                if m in busy or (not (thorough or video_only) and self.lib.pulled(m)):
+                    continue                                 # already being done, or someone shared it (thorough = redo it better)
                 job = Job(next(self._ids), m, thorough, video, video_only, plan=self._plan(m, thorough, video, video_only))
                 self.items.append(job)
                 busy.add(m)
@@ -251,6 +252,11 @@ class Jobs:
             except Exception as e:  # noqa: BLE001  (a broken job must not stop the queue)
                 job.state, job.error = "failed", f"{type(e).__name__}: {e}"
             job.ended = time.time()
+            if job.state == "done" and not job.video_only and self.on_done:
+                try:
+                    self.on_done(job.match)       # sharing: queues the upload, never makes the job wait for it
+                except Exception:  # noqa: BLE001
+                    pass
 
     def _run(self, job: Job) -> None:
         path = self.logs / f"{job.id}.log"

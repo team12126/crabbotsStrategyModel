@@ -2,7 +2,7 @@ Crabbots Scout {version} for Windows
 =====================================
 
 Crabbots Scout turns a match video into a scouting report: where every robot went, who played what role, the score
-as the broadcast showed it, a map and a 3D replay. It runs on your own computer; nothing is uploaded.
+as the broadcast showed it, a map and a 3D replay. It runs on your own computer; videos are never uploaded. Sharing results with other teams is off until you sign in and turn it on in Settings.
 
 Supported games: REEFSCAPE (2025) and REBUILT (2026).
 

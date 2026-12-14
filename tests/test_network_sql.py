@@ -69,7 +69,7 @@ class Db:
 @pytest.fixture
 def d(db):
     out = Db(db)
-    out.admin("truncate bundles, profiles, teams, pipelines, audit, storage.objects cascade")
+    out.admin("truncate bundles, profiles, teams, matches, pipelines, audit, storage.objects cascade")
     return out
 
 
@@ -159,3 +159,67 @@ def test_signup_reuses_team_and_cannot_hop(d):
     d.user(one, "select request_access(401, 'a')")                                     # asking for another team
     assert d.admin("select team_number from profiles where user_id=%s", one) == [(12126,)]
     assert d.user(one, "select count(*) from profiles") == [(1,)]                      # sees only itself
+
+
+# ---- 005: the server check (database half) ------------------------------------------------------------------------
+def _review(d, bundle, sha=SHA, red=(1, 2, 3), blue=(4, 5, 6), as_service=True):
+    d.admin("select 1")
+    d.cur.execute("set role service_role" if as_service else "set role authenticated")
+    try:
+        d.cur.execute("select review_bundle(%s, %s, %s, %s)", (bundle, sha, list(red), list(blue)))
+        return d.cur.fetchone()[0]
+    finally:
+        d.cur.execute("reset role")
+
+
+def _pending(d):
+    sam = d.person(12126)
+    d.admin("update teams set status='approved'")
+    d.admin("insert into matches values ('2026a_qm1', '2026a', 2026, '{3,2,1}', '{4,5,6}')")      # order does not matter
+    b = d.bundle(sam, 12126, "2026a_qm1", status="pending")
+    d.admin("update bundles set sha256 = %s", SHA)
+    return sam, b
+
+
+def test_good_bundle_is_accepted_and_visible(d):
+    sam, b = _pending(d)
+    assert _review(d, b) == "accepted"
+    assert d.user(sam, "select count(*) from best_bundles") == [(1,)]
+    assert d.admin("select action from audit")[0][0] == "bundle_accepted"
+
+
+@pytest.mark.parametrize("kw, why", [
+    ({"sha": "b" * 64}, "hash"),
+    ({"red": (1, 2, 9)}, "real match"),
+    ({"blue": (4, 5)}, "three teams"),
+])
+def test_bad_bundles_are_rejected_with_a_reason(d, kw, why):
+    sam, b = _pending(d)
+    assert _review(d, b, **kw) == "rejected"
+    status, reason = d.admin("select status, reject_reason from bundles")[0]
+    assert status == "rejected" and why in reason
+    assert d.user(sam, "select count(*) from best_bundles") == [(0,)]
+
+
+def test_unknown_schema_version_is_rejected(d):
+    sam, b = _pending(d)
+    d.admin("update bundles set schema_version = 2")
+    assert _review(d, b) == "rejected" and "schema" in d.admin("select reject_reason from bundles")[0][0]
+
+
+def test_unlisted_match_waits_and_a_decided_bundle_is_left_alone(d):
+    sam, b = _pending(d)
+    d.admin("delete from matches")
+    assert _review(d, b) == "pending" and d.admin("select status from bundles")[0][0] == "pending"
+    d.admin("update bundles set status = 'rejected', reject_reason = 'admin said no'")
+    assert _review(d, b) == "rejected" and d.admin("select reject_reason from bundles")[0][0] == "admin said no"
+
+
+def test_only_the_service_key_can_review(d):
+    sam, b = _pending(d)
+    with pytest.raises(Exception, match="permission denied"):
+        _review(d, b, as_service=False)
+    d.admin("select 1")
+    assert d.admin("select status from bundles")[0][0] == "pending"
+    with pytest.raises(Exception, match="permission denied"):
+        d.user(sam, "select review_bundle(%s, %s, '{1,2,3}', '{4,5,6}')", b, SHA)

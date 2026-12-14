@@ -2,7 +2,7 @@
 
 A Windows desktop app around the tracker: drop in any FRC match video (choose the year, give it a name), or pick matches of the
 supported seasons from the event lists; process them and look at the results.
-It runs on the user's own computer; nothing is uploaded.
+It runs on the user's own computer; videos are never uploaded. Sharing results with other teams is off until the user signs in and turns it on (Settings, Sharing; `app/sync.py`).
 
 ## Install (Windows 10 / 11, 64-bit)
 

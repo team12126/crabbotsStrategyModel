@@ -16,10 +16,28 @@ a design nobody has built. Everything under "What the code looks like today" was
 (sign-up, approval, visibility, no member status change; rolled back). The tables are empty: no teams, no admins yet.
 The public (anon) key is the one the app carries; get it with the Supabase MCP `get_publishable_keys` or the dashboard.
 Step 2's stamp is derived at export from `run_meta.json` (not written by the tracker, so `frctrack` need not import `app`).
-**Next: make Sam and the co-founder the first admins (sign up, then set `profiles.role = 'admin'` by hand in the SQL editor),
-set up sign-in (magic link or Google, redirect to `http://localhost:<port>/auth/callback`), then step 4 (`app/sync.py`).**
-Still to build: the server check that moves a bundle from `pending` to `accepted` (an Edge Function; until then an admin
-does it by hand), the sync, the UI and the admin page.
+**Night session 2026-12-14 (uncommitted, branch `network-sharing`; plan and checks in
+`network-plan-night-session-2026-12-14.md`, results in `network-night-summary-2026-12-14.md`):**
+- Step 4 built: `app/sync.py` (sign-in with PKCE, pull, push, outbox, background thread), hooked into `Jobs`
+  (`on_done`, skip of shared matches in `Jobs.add`), `Library` (`pulled`, `online_keys`, `info()` flags `pulled`/`camera`),
+  `app/server.py` (`/api/network`, `/auth/callback`) and `app/__main__.py`. Tested against a fake Supabase
+  (`app/test_sync.py`, `app/test_network_app.py`).
+- Step 5 built, except the match list: Settings has a Sharing box; shared matches get a tag, no Annotated video, no Camera tab;
+  wording changed. The UI has no match directory page today (`/api/matches` has no screen), so the three-state list is
+  not drawn; `Library.matches()` returns `online` and `pulled` for when it is.
+- Step 6 built: `network/admin/index.html` (static page: approve or block teams, accept or reject pending bundles).
+- Server check, database half: `network/sql/005_review_bundle.sql`, tested, **not applied to Supabase**. The Edge Function
+  that calls it (download the file, hash it, read the schedule, call `review_bundle`) is not written; until then an
+  admin accepts bundles by hand (the admin page does it).
+- Decision: no `state` parameter in the sign-in redirect. PKCE already ties the code to this app's verifier, and a
+  query string on the redirect can break Supabase's redirect allow-list match.
+
+**Needs Sam (in this order):** (1) Supabase dashboard, Authentication: turn on Email (magic link) and Google if wanted;
+under URL Configuration add redirect URLs `http://localhost:*/auth/callback` (the app picks a free port) and, for the admin
+page, the address you serve it from (`python -m http.server 8800` in `network/admin`, then `http://localhost:8800/`).
+(2) Co-founder signs up in the app (team 12126) and is set to admin by hand. (3) Review and apply `005`. (4) Usage-note text
+(a placeholder is in Settings, Sharing). (5) Try it for real: sign in, turn both switches on, process or pull one match.
+Not yet checked against the real Supabase (only a fake): the exact sign-in link behaviour, the storage upload call.
 
 **Ground rules**
 - Work on a branch, not `main`. Commit only when Sam asks.
@@ -36,7 +54,7 @@ does it by hand), the sync, the UI and the admin page.
 **Needs Sam's input before it is done:** the Supabase account and project, a sponsor or card for the paid plan,
 the exact usage-note text, and who the first admins' accounts are.
 
-Status: bundle export and the database are built; sync, UI, server check and admin page are not. Written after reading `app/library.py`, `app/jobs.py`, `app/server.py`,
+Status: bundle export, the database, sync, the Settings and results UI and the admin page are built and tested against fakes (not yet against the real project); the Edge Function is not. Written after reading `app/library.py`, `app/jobs.py`, `app/server.py`,
 `app/settings.py`, `frctrack/run.py`, `frctrack/output/{writer,corrections,recording}.py`,
 `frctrack/analytics/{report,scouting}.py`, `frctrack/identity/schedule.py` and `frctrack/eval/sanity.py`.
 

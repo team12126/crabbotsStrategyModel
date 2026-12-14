@@ -1,6 +1,7 @@
 """The app's local server: the screens, the data they ask for, videos and replays. Listens on this computer only."""
 from __future__ import annotations
 
+import html
 import json
 import math
 import os
@@ -141,7 +142,7 @@ OPENABLE = {"data": lambda lib: lib.data, "runs": lambda lib: lib.runs, "exports
             "logs": lambda lib: lib.data / "app" / "logs", "program": lambda lib: lib.root}
 
 
-def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> ThreadingHTTPServer:
+def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None, net=None) -> ThreadingHTTPServer:
     gpu = gpu_name()
 
     def get(path: str, q: dict):
@@ -158,6 +159,8 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> Threadi
             return lib.search(q.get("q", ""))
         if path == "/api/settings":
             return settings_view(lib)
+        if path == "/api/network":
+            return net.status() if net else {"signed_in": False, "unavailable": True}
         if path == "/api/seasons":
             return lib.seasons()
         if path == "/api/events":
@@ -193,6 +196,26 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> Threadi
             return {"text": jobs.log(int(q["id"]))}
         raise FileNotFoundError(path)
 
+    def network(body: dict):
+        """Sign in or out, the two switches, sync now. The sign-in address always comes back to this server."""
+        if net is None:
+            raise ValueError("Sharing is not available in this copy of the app.")
+        act = body.get("action")
+        if act == "signin":
+            redirect = f"http://localhost:{server.server_port}/auth/callback"
+            url = net.begin_signin(redirect, str(body.get("email", "")).strip(), int(body.get("team") or 0), str(body.get("provider", "")))
+            return {"open": url, **net.status()}
+        if act == "signout":
+            net.sign_out()
+        elif act == "set":
+            settings.save(lib.data, **{k: bool(body[k]) or None for k in ("net_sync", "net_share") if k in body})
+            net.sync_now()
+        elif act == "sync":
+            net.sync_now()
+        else:
+            raise ValueError("unknown action")
+        return net.status()
+
     def post(path: str, body: dict):
         if path == "/api/run":
             return {"added": jobs.add(list(body["matches"]), bool(body.get("thorough")), bool(body.get("video")))}
@@ -226,6 +249,8 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> Threadi
             if "data_dir" in body:
                 settings.set_data_folder(str(body["data_dir"]))
             return settings_view(lib)
+        if path == "/api/network":
+            return network(body)
         if path == "/api/open":
             where = OPENABLE.get(body.get("what"))
             if where is None:
@@ -337,6 +362,18 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None) -> Threadi
                         self._send(200, f.read_bytes(), ASSET_TYPES[f.suffix])
                     else:
                         self._send(404, b"no such file", "text/plain")
+                elif url.path == "/auth/callback":           # the browser comes back here after signing in
+                    if net is None:
+                        self._send(404, b"no such page", "text/plain")
+                    else:
+                        try:
+                            net.finish_signin(q.get("code", ""))
+                            net.sync_now()
+                            msg = "Signed in. You can close this tab and go back to Crabbots Scout."
+                        except (ValueError, OSError) as e:
+                            msg = f"Sign-in did not work: {e}"
+                        self._send(200, f"<body style='background:#000;color:#ddd;font:16px sans-serif;padding:40px'>{html.escape(msg)}</body>".encode("utf-8"),
+                                   "text/html; charset=utf-8")
                 elif url.path == "/video":
                     f = lib.run_dir(q.get("key", "")) / "annotated.mp4"
                     if f.exists():

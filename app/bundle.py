@@ -11,9 +11,11 @@ from pathlib import Path
 import pandas as pd
 
 from app import __version__
+from app.library import MATCH_KEY
 from frctrack.output import corrections
 
 SCHEMA_VERSION = 1
+MAX_UNPACKED = 200_000_000        # bytes; a real bundle is about 1 MB, this only stops a zip bomb
 # The columns the app reads. The pixel boxes and tracklets only serve the annotated video.
 TRACK_COLUMNS = ["frame", "video_t_s", "match_time_s", "track_id", "team", "alliance", "x_m", "y_m", "vx", "vy",
                  "identity_confidence", "is_locked", "is_coasting", "period", "calibrated", "reacquired", "pos_source"]
@@ -71,6 +73,10 @@ def unpack(bundle: Path, runs: Path) -> Path:
         meta = json.loads(z.read("run_meta.json"))
         if meta.get("schema_version") != SCHEMA_VERSION:
             raise ValueError(f"unknown bundle version {meta.get('schema_version')!r}")
+        if not MATCH_KEY.fullmatch(str(meta.get("match_key"))):      # it names a folder: a stranger's bundle must not pick ../
+            raise ValueError("bundle names no real match")
+        if sum(i.file_size for i in z.infolist()) > MAX_UNPACKED:
+            raise ValueError("bundle is too large")
         dest = Path(runs) / meta["match_key"]
         for name in z.namelist():            # only the files we know, so a crafted zip cannot write elsewhere
             if name in ["run_meta.json", "tracks.parquet", "analytics/recording.json", *EXTRA]:

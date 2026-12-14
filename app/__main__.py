@@ -100,6 +100,7 @@ def main() -> None:
     from app.jobs import Jobs
     from app.library import Library
     from app.seed import Seeder
+    from app.sync import Sync
     from app.server import make_server
 
     library = Library(a.config)
@@ -110,7 +111,10 @@ def main() -> None:
     seeder = Seeder(PROJECT, library.data)    # an installed program copies its models into the data folder, once
     seeder.start()
     jobs = Jobs(library)
-    server = make_server(library, jobs, a.port, seeder)
+    net = Sync(library)                       # sharing matches: idle until the user signs in and turns it on
+    jobs.on_done = net.notify_done
+    server = make_server(library, jobs, a.port, seeder, net)
+    net.start()
     url = f"http://127.0.0.1:{server.server_port}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -122,6 +126,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        net.stop()
         jobs.shutdown()
         server.shutdown()
 
