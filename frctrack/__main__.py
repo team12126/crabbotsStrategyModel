@@ -29,10 +29,16 @@ def _setup(args) -> Config:
 
 
 def _match_json(cfg: Config, match_key: str) -> dict | None:
-    """The Blue Alliance's match record (final score) for 3D replays; None when unavailable."""
+    """The Blue Alliance's match record (final score) for 3D replays; None when unavailable.
+
+    An uploaded video has no record there, and a missing API key is never a reason to stop."""
+    from frctrack.identity.schedule import own_record
+
+    if own_record(cfg.data, match_key) is not None:
+        return None
     try:
         return _tba(cfg).get(f"/match/{match_key}")
-    except Exception as e:  # noqa: BLE001  (no API key, offline: the replay just has no score)
+    except (Exception, SystemExit) as e:  # noqa: BLE001  (no API key, offline: the replay just has no score)
         logging.getLogger(__name__).warning("no TBA match record for %s: %s", match_key, e)
         return None
 
@@ -53,6 +59,19 @@ def _tba(cfg: Config):
     from frctrack.harvest.tba import TbaClient
 
     return TbaClient(cfg.tba, cfg.data / "tba_cache", env.tba_api_key())
+
+
+class _LazyTba:
+    """The Blue Alliance client, built only when something is actually asked of it, so a machine without
+    an API key can still process any match it has the teams of."""
+
+    def __init__(self, cfg: Config):
+        self._cfg, self._client = cfg, None
+
+    def get(self, *args, **kwargs):
+        if self._client is None:
+            self._client = _tba(self._cfg)
+        return self._client.get(*args, **kwargs)
 
 
 def year_report(manifest) -> str:
@@ -115,6 +134,101 @@ def cmd_harvest(args) -> None:
             if not by.get("failed") or by.get("skipped_budget"):
                 break
     print(year_report(manifest))
+
+
+def cmd_new_season(args) -> None:
+    """Add a game: its field file from the WPILib AprilTag layout json, and its entry in seasons.yaml."""
+    from frctrack.season import new_season
+
+    out = new_season(args.config.resolve().parent / "config", args.year, args.layout, like=args.like,
+                     game=args.game or "", length=args.length_m, width=args.width_m, auto_s=args.auto_s,
+                     teleop_s=args.teleop_s, keypoints_like=args.keypoints_like, force=args.force)
+    print(f"{args.year}: {out['tags']} tags -> {out['field']}; season entry (broadcast conventions of {out['like']}) "
+          f"in {out['seasons']}")
+    if out["structures"]:
+        print(f"found {out['structures']} structure(s) from the tag poses: written as obstacles, corners as landmarks")
+    for p in out["problems"]:
+        print("!", p)
+    for n in out["notes"]:
+        print("note:", n)
+    print("next: edit the zones in the field file, then `season-check --year", args.year, "`")
+
+
+def cmd_season_check(args) -> None:
+    """Is a game ready? Clock, stream score and camera set-up on a few of its matches, with what to change."""
+    from frctrack.ingest.match_clock import TimerReader
+    from frctrack.season_check import check_season, pick_matches, summary
+
+    cfg = _setup(args)
+    season = _seasons(args)[args.year]
+    field = _field(args, args.year)
+    matches = args.matches.split(",") if args.matches else pick_matches(cfg.data, args.year, args.n)
+    model = None
+    if not args.no_camera:
+        from ultralytics import YOLO
+
+        path = cfg.data / "models" / "keypoints" / (args.keypoints or cfg.calibration.keypoints) / "best.pt"
+        model = YOLO(str(path)) if path.exists() else None
+    out = check_season(cfg, args.year, season, field, args.config.resolve().parent / "config" / season.field, matches,
+                       TimerReader(cfg.data / ".cache" / "easyocr", gpu=not args.cpu), model, camera=not args.no_camera)
+    print(summary(out["rows"]))
+    for line in out["advice"]:
+        print("!", line)
+    if not out["advice"]:
+        print("ready: nothing to change")
+    if args.json:
+        args.json.write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
+
+
+def cmd_add_video(args) -> None:
+    """Use your own file as a match's video. A downloaded video is never replaced; a file added before is."""
+    from frctrack.harvest.download import kept_video
+    from frctrack.ingest.importing import import_video
+
+    cfg = _setup(args)
+    note = cfg.data / "app" / "own" / f"{args.match}.txt"          # which videos came from the user's own files
+    have = kept_video(cfg.data, args.match)
+    if have is not None and not note.exists():
+        raise SystemExit(f"{args.match} already has a downloaded video: {have}")
+    dest = have or cfg.data / "videos" / args.match[:4] / args.match.split("_")[0] / f"{args.match}.mp4"
+    print(f"{args.match}: {import_video(args.video, dest)} -> {dest}")
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(str(args.video.resolve()), encoding="utf-8")
+
+
+def cmd_read_teams(args) -> None:
+    """The six teams of an uploaded video, read from the scoreboard of the broadcast, into its record."""
+    from frctrack.harvest.download import kept_video
+    from frctrack.harvest.manifest import Manifest
+    from frctrack.identity.schedule import own_record, set_own_teams
+    from frctrack.ingest.match_clock import TimerReader
+    from frctrack.ingest.overlay_teams import read_teams
+    from frctrack.run import match_clock
+
+    cfg = _setup(args)
+    record = own_record(cfg.data, args.match)
+    if record is None:
+        raise SystemExit(f"{args.match} is not an uploaded video")
+    if len(record.get("red") or []) == 3 and len(record.get("blue") or []) == 3 and not args.force:
+        print(f"{args.match}: the teams are given: {record['red']} vs {record['blue']}")
+        return
+    video = kept_video(cfg.data, args.match)
+    if video is None:
+        raise SystemExit(f"video not found for {args.match}")
+    season = _seasons(args)[int(args.match[:4])]
+    timer = TimerReader(cfg.data / ".cache" / "easyocr")
+    clock = match_clock(cfg, season, video, args.match_start_s, timer)
+    known: set[int] = set()
+    try:
+        for r in Manifest(cfg.manifest_path).query("SELECT red_teams, blue_teams FROM matches WHERE red_teams IS NOT NULL"):
+            known.update(json.loads(r["red_teams"]) + json.loads(r["blue_teams"]))
+    except Exception:  # noqa: BLE001  (no list of teams: every number is possible)
+        known = set()
+    found = read_teams(video, clock, timer, season.overlay_timer_rois, known or None) if season.overlay_timer_rois else None
+    if found is None:
+        raise SystemExit("cannot read the team numbers from the scoreboard")      # never a guess: the numbers are the point
+    set_own_teams(cfg.data, args.match, found["red"], found["blue"], "scoreboard")
+    print(f"{args.match}: teams from the scoreboard: red {found['red']} blue {found['blue']}")
 
 
 def cmd_keep(args) -> None:
@@ -474,18 +588,20 @@ def cmd_calibrate(args) -> None:
         # Automatic: field keypoints predicted on frames around --t (static camera), camera fitted to them.
         from ultralytics import YOLO
 
-        from frctrack.calibration.keypoints import fit_from_keypoints, keypoint_names, predict
+        from frctrack.calibration.keypoints import calibrate_video, keypoint_names, steady_view
         from frctrack.calibration.reference import save_reference
 
         model = YOLO(str(cfg.data / "models" / "keypoints" / args.keypoints / "best.pt"))
-        imgs = [reader.frame_at(min(max(0.0, args.t + dt), reader.duration_s - 0.1)).image for dt in np.linspace(-8, 8, 9)]
-        pts = predict(model, imgs, keypoint_names(_keypoint_fields(args)), year)
-        h, w = frame.image.shape[:2]
-        fit = fit_from_keypoints(pts, field, (w, h), frame.image)
-        if fit is None:
-            raise SystemExit(f"automatic calibration failed ({len(pts)} keypoints found); mark points by hand")
-        ref = save_reference(cfg.data, event_key, name, frame.image, {k: v.tolist() for k, v in pts.items()},
-                             field.points3d, fit[2], {}, cfg.calibration.max_reproj_px)
+        found = calibrate_video(model, reader, args.t, keypoint_names(_keypoint_fields(args)), field)
+        if found is None:
+            if not steady_view(reader, args.t):
+                raise SystemExit("automatic calibration failed: this video has no steady view of the field")
+            raise SystemExit("automatic calibration failed: too few field points agree on a camera; mark points by hand")
+        (cam, rms, region, used), image, t = found
+        frame = reader.frame_at(t)
+        name = args.name or f"{args.match}_t{int(t)}"
+        ref = save_reference(cfg.data, event_key, name, image, {k: v.tolist() for k, v in used.items()},
+                             field.points3d, region, {}, cfg.calibration.max_reproj_px, fitted=(cam, rms))
     elif args.auto:
         from frctrack.calibration.tags import TagDetector, as_points, observe
 
@@ -735,7 +851,7 @@ def cmd_run(args) -> None:
     year = int(args.match[:4])
     season = _seasons(args)[year]
     field = _field(args, year) if season.field else None
-    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _tba(cfg))
+    schedule = get_schedule(args.match, Manifest(cfg.manifest_path), _LazyTba(cfg), cfg.data)
     meta = run_match(cfg, season, field, schedule, Path(video), runs / args.match,
                      args.match_start_s, render=not args.no_render, save_crops=args.save_crops,
                      detector_name=args.detector)
@@ -794,7 +910,7 @@ def cmd_reassign(args) -> None:
     import numpy as np
     import pandas as pd
 
-    from frctrack.identity.tracklets import load_log, solve_identities
+    from frctrack.identity.tracklets import hide_unsure, load_log, solve_identities
     from frctrack.output.writer import read_tracks, write_tracks
 
     cfg = _setup(args)
@@ -815,11 +931,14 @@ def cmd_reassign(args) -> None:
     from frctrack.tracking.smoother import fill_gaps
 
     space = cfg.tracking.field if meta.get("space") == "field" else cfg.tracking.pixel
-    gaps = cfg.tracking.offline if meta.get("association") == "offline" else cfg.tracking
+    offline = meta.get("association") == "offline"
+    gaps = cfg.tracking.offline if offline else cfg.tracking
     fill_gaps(df, space.max_speed, max_interp_s=gaps.max_interp_s, max_hold_s=gaps.max_hold_s,
-              name_held_s=cfg.tracking.name_held_s)
+              name_held_s=cfg.tracking.name_held_s, name_near_s=cfg.tracking.offline.name_near_s if offline else 0.0)
+    hide_unsure(df, tracklets, cfg.identity.appearance_min_agree)
     write_tracks(df, run_dir)
     meta["n_tracklets"] = len(tracklets)
+    meta["appearance_agreement"] = {t.alliance: round(t.agreement, 3) for t in tracklets}
     meta["eval"] = evaluate_run(cfg, args, run_dir)
     (run_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
     print(json.dumps(meta["eval"], indent=2))
@@ -847,7 +966,8 @@ def _viewer_page(cfg, args, recordings=None, server=False) -> str:
     from frctrack.output.viewer import field_models, page
 
     fields = {y: _field(args, y) for y, sc in _seasons(args).items() if sc.field}
-    return page(field_models(fields, cfg.paths.brain), cfg.data / ".cache" / "web", recordings, server)
+    models = field_models(fields, cfg.paths.brain, "/field/" if server else None)
+    return page(models, cfg.data / ".cache" / "web", recordings, server)
 
 
 def cmd_viewer(args) -> None:
@@ -866,7 +986,8 @@ def cmd_serve(args) -> None:
     from frctrack.output.viewer import serve
 
     cfg = _setup(args)
-    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser, cfg.data / "profiles.json")
+    serve(_viewer_page(cfg, args, server=True), cfg.paths.runs, args.port, not args.no_browser, cfg.data / "profiles.json",
+          cfg.data / ".cache" / "web")
 
 
 def cmd_recordings(args) -> None:
@@ -1036,6 +1157,8 @@ def cmd_keypoint_dataset(args) -> None:
         year = int(d.name[:4])
         if year not in fields or not any(d.glob("*.json")) or d.name in held_events:
             continue
+        if (args.years or args.events) and year not in args.years and d.name not in args.events:
+            continue
         keys = [r["match_key"] for r in m.query("SELECT match_key FROM matches WHERE event_key=? AND download_status='kept'",
                                                (d.name,))]
         video = next((v for k in keys if (v := kept_video(cfg.data, k)) is not None), None)
@@ -1096,7 +1219,7 @@ def cmd_eval_keypoint_calibration(args) -> None:
             if fit is None:
                 rows.append({"event": ev, "n_points": len(pts), "ok": False})
                 continue
-            cam, rms, _ = fit
+            cam, rms = fit[:2]
             g = np.array([[x, y] for x in np.arange(0.5, field.length, 1.0) for y in np.arange(0.5, field.width, 1.0)])
             px = ref.camera.floor_to_pixel(g)
             inside = (px[:, 0] >= 0) & (px[:, 0] < w) & (px[:, 1] >= ref.region[:, 1].min()) & (px[:, 1] < ref.region[:, 1].max())
@@ -1162,7 +1285,8 @@ def cmd_event(args) -> None:
     have = [r["match_key"] for r in rows if kept_video(cfg.data, r["match_key"]) is not None]
     py = [sys.executable, "-m", "frctrack"]
     if not load_references(cfg.data, args.event) and have:
-        subprocess.run([*py, "calibrate", "--match", have[0], "--t", str(args.calib_t), "--keypoints", args.keypoints],
+        subprocess.run([*py, "calibrate", "--match", have[0], "--t", str(args.calib_t), "--keypoints",
+                        args.keypoints or cfg.calibration.keypoints],
                        check=False)
         if load_references(cfg.data, args.event):           # the predicted points are rough: refit to the tags
             subprocess.run([*py, "refine-calibration", "--events", args.event], check=False)
@@ -1247,6 +1371,40 @@ def main(argv: list[str] | None = None) -> None:
     k.add_argument("--matches", nargs="*")
     k.add_argument("--heldout", action="store_true")
     k.set_defaults(func=cmd_keep)
+
+    av = sub.add_parser("add-video", help="use your own video file for a match, made into the format the pipeline expects")
+    av.add_argument("--match", required=True)
+    av.add_argument("--video", type=Path, required=True)
+    av.set_defaults(func=cmd_add_video)
+
+    rt = sub.add_parser("read-teams", help="read the six teams of an uploaded video from the scoreboard of the broadcast")
+    rt.add_argument("--match", required=True)
+    rt.add_argument("--match-start-s", type=float, default=None)
+    rt.add_argument("--force", action="store_true", help="read them even when the teams were given")
+    rt.set_defaults(func=cmd_read_teams)
+
+    ns = sub.add_parser("new-season", help="add a game: its field file from the WPILib AprilTag layout, and its season entry")
+    ns.add_argument("--year", type=int, required=True)
+    ns.add_argument("--layout", type=Path, required=True, help="WPILib AprilTag layout json of the game")
+    ns.add_argument("--game", default="", help="the game's name (a comment in the field file)")
+    ns.add_argument("--like", type=int, help="season whose broadcast conventions to start from (default: the newest with a field)")
+    ns.add_argument("--keypoints-like", type=int, help="season whose trained corner/centre-line keypoints to reuse (default: --like)")
+    ns.add_argument("--length-m", type=float)
+    ns.add_argument("--width-m", type=float)
+    ns.add_argument("--auto-s", type=float)
+    ns.add_argument("--teleop-s", type=float)
+    ns.add_argument("--force", action="store_true", help="replace an existing field file")
+    ns.set_defaults(func=cmd_new_season)
+
+    sc = sub.add_parser("season-check", help="is a game ready? clock, stream score and camera set-up on a few of its matches")
+    sc.add_argument("--year", type=int, required=True)
+    sc.add_argument("--matches", help="comma-separated match keys (default: --n spread over the events with a video)")
+    sc.add_argument("--n", type=int, default=6)
+    sc.add_argument("--keypoints", help="keypoint model to try the camera set-up with (default: calibration.keypoints)")
+    sc.add_argument("--no-camera", action="store_true", help="skip the camera set-up check")
+    sc.add_argument("--cpu", action="store_true", help="read the overlay on the CPU")
+    sc.add_argument("--json", type=Path, help="write every row to this file")
+    sc.set_defaults(func=cmd_season_check)
 
     sm = sub.add_parser("sample", help="export frames from a kept video for labeling")
     sm.add_argument("--match", required=True)
@@ -1437,7 +1595,7 @@ def main(argv: list[str] | None = None) -> None:
     scp.set_defaults(func=cmd_scores)
     evp = sub.add_parser("event", help="scout an event: download videos, auto-calibrate, track all matches, profiles")
     evp.add_argument("--event", required=True)
-    evp.add_argument("--keypoints", default="v1", help="field keypoint model for automatic calibration")
+    evp.add_argument("--keypoints", help="field keypoint model for automatic calibration (default: calibration.keypoints)")
     evp.add_argument("--calib-t", type=float, default=60.0, help="video time used for the calibration frame")
     evp.add_argument("--quals-only", action="store_true")
     evp.add_argument("--skip-download", action="store_true")
@@ -1463,6 +1621,8 @@ def main(argv: list[str] | None = None) -> None:
     kd.add_argument("--name", default="keypoints")
     kd.add_argument("--every-s", type=float, default=2.0)
     kd.add_argument("--val-events", nargs="*", default=[])
+    kd.add_argument("--years", type=int, nargs="*", default=[], help="only the calibrated events of these seasons (default: all)")
+    kd.add_argument("--events", nargs="*", default=[], help="with --years: also these events; alone: only these events")
     kd.set_defaults(func=cmd_keypoint_dataset)
     tk = sub.add_parser("train-keypoints", help="train the field keypoint model (one detection class per point)")
     tk.add_argument("--dataset", default="keypoints")

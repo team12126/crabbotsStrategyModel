@@ -24,6 +24,7 @@ dependencies = [
     "matplotlib",
     "motmetrics",
     "transformers",
+    "rapidocr-onnxruntime",
 ]
 
 [tool.setuptools.packages.find]

@@ -35,7 +35,7 @@ frctrack/
   tracking/    kalman.py tracker.py offline.py stitch.py reid.py smoother.py
   identity/    schedule.py ocr.py train_ocr.py trocr.py train_trocr.py renumber.py appearance.py looks.py robot_pictures.py train_appearance.py locker.py tracklets.py inherit_labels.py
   output/      writer.py render.py
-  analytics/   interactions.py field_map.py roles.py label_roles.py irl.py report.py
+  analytics/   interactions.py field_map.py roles.py label_roles.py irl.py report.py scouting.py
   eval/        mot.py position.py paths.py sanity.py
 app/           desktop app (`python -m app`): choose matches, process them, view results (app/README.md)
 tests/         sim.py (physical synthetic matches) + test_*.py
@@ -88,6 +88,12 @@ search bands (top or bottom banner; box cached). Frozen values (pre-match = `aut
 `teleop_s`) are discarded; the display rounds up, so a read d at t gives start t + d − L − 0.5.
 Robust medians give auto and teleop starts → `match_time_s` and `period`. `--match-start-s`
 overrides. Videos without an overlay (phone/fisheye) are not processed.
+
+**Own video files** (`ingest/importing.py`, `add-video`, the app's "Use my file"). All thresholds were set on
+1280x720 broadcasts, so a file that is not already steady 720p H.264 mp4 at up to 60 fps is converted to
+that (the original is left alone) and kept as the match's video. A downloaded video is never replaced.
+Check: a 480p copy of 2026mnwi_qm76 from an empty data folder gave 1.0% of visible robots missed (0.3% from
+the 720p original), no mix-ups, no wrong numbers.
 
 **Calibration.** Per event (fixed broadcast rig), one or more reference views. A pinhole camera
 (f, R, t, radial k1; principal point = view centre, until refined) is fitted to: AprilTag corners detected
@@ -234,16 +240,24 @@ lost, state 3, where it was last seen).
   number from the start of each tracklet.
   `is_locked` = posterior ≥ lock_p from ≥ lock_min_reads reads.
 
-**Live score** (`ingest/overlay_score.py`): beside the overlay clock (its box from the clock reader) the
-nearest large digits on each side are the alliance scores (alliance from the background colour), read at
-2 Hz over the match; reads off their neighbours' median are dropped, scores are made non-decreasing and
-stored as change points (`scores.csv`). Held-out check: 2026ksla final read 143–95 vs TBA 145–96 (TBA
+**Live score** (`ingest/overlay_score.py`): beside the overlay clock the nearest large digits on each side
+are the alliance scores (alliance from the background colour), sampled at 2 Hz over the match; reads off
+their neighbours' median are dropped, scores are made non-decreasing and stored as change points
+(`scores.csv`). The clock's box is found again at several moments during the match, checked against the time
+it should show (the box left by the clock reader can be on a banner shown after the match). A sample is
+only read again when the picture beside the clock has changed, or every 2 s (same readings on 13 matches,
+1.3–3x faster). Held-out check: 2026ksla final read 143–95 vs TBA 145–96 (TBA
 includes post-match adjustments).
 
 **Outputs** (`runs/<match>/`): `tracks.parquet` (+ render/debug columns) and `tracks.csv`
 (`frame, video_t_s, match_time_s, track_id, team, alliance, x_m, y_m, vx, vy, identity_confidence,
 is_locked, is_coasting`; unborn slots NaN), `identity_events.jsonl`, `homography.json`, `tracklog.npz` (identity inputs), `scores.csv` (live score),
-`annotated.mp4` (second pass, final identities; undetected robots as dashed boxes at the predicted position), `run_meta.json`, `eval.json`, `analytics/`.
+`annotated.mp4` (second pass, final identities; a ring on the carpet under each tracked robot with its team number and last 1.5 s of path, dashed while the position is filled in), `run_meta.json`, `eval.json`, `analytics/`.
+
+**Numbers put right by hand** (`output/corrections.py`, the app's "Fix numbers"): swaps of two teammates over
+a stretch of match time, kept in `corrections.json` beside the run and applied wherever the app reads it
+(tables, maps, autonomous paths, rankings, 3D replay) and to a copy, `tracks_corrected.csv`.
+The tracker's own files and the annotated video are not changed.
 
 **Analytics.** Tracks resampled to 10 Hz per team. Interactions: opposite-alliance pairs ≤1.2 m
 for ≥0.5 s (gaps ≤0.3 s bridged), midpoint, duration, `likely_contact` (a robot's speed drops below
@@ -269,6 +283,12 @@ ambiguous without video (e.g. stationary with fuel, waiting for the hub) are lef
 Validation: Spearman of alliance offensive time vs alliance teleop points, and within each match
 red-minus-blue offensive share vs red-minus-blue teleop points (controls for season scale and tracking
 coverage).
+
+**Scores in the app** come from `scores.csv`, the score counter in the broadcast picture, and from nothing
+else: per match the last values shown, the points in each part of the match and a curve over time; in the
+rankings each team's alliance points, auto points, opponents' points and record. They are alliance figures,
+not one robot's, and the official result can be higher (some points are added after the match). Nothing
+that depends on the season's game piece is counted: an earlier ball counter was removed on that ground.
 
 **Scouting** (`analytics/scouting.py`): each live-score increase is credited (equal split) to the alliance's
 robots inside their scoring zone in the 2 s before it (`analytics/scoring.csv`, an estimate: robots are
@@ -301,6 +321,7 @@ python -m frctrack harvest --years 2005-2026 [--pilot] [--crawl-only]   # bot-ch
 python -m frctrack survey
 python -m frctrack download-list [--out DIR]                       # pending videos: CSV + URL list
 python -m frctrack import-videos --dir DIR [--force]                # ingest videos downloaded elsewhere
+python -m frctrack add-video --match K --video FILE                  # any video file for one match (made 720p)
 python -m frctrack keep --year Y --n N [--heldout] | --matches K...   # full videos
 python -m frctrack autolabel --round R --year Y [--detector NAME --base R0 --frames-from R0]
 python -m frctrack autolabel --round R --survey                    # survey frames of every season
@@ -310,7 +331,9 @@ python -m frctrack eval-detector --weights NAME [--rounds r0c]       # fixed hel
 python -m frctrack review-batch --name B --n 600 [--heldout]        # candidates + review images (data/review/B)
 python -m frctrack review-apply --names B... --round rC             # verdicts -> clean round
 python -m frctrack calibrate --match K --t S [--auto] [--points JSON] [--keypoints v1]
-python -m frctrack keypoint-dataset | train-keypoints | eval-keypoint-calibration --events E...
+python -m frctrack keypoint-dataset [--years Y... --events E... --val-events E...] | train-keypoints | eval-keypoint-calibration --events E...
+python -m frctrack new-season --year Y --layout WPILIB.json [--game G --like Y0]   # a new game: field file + season entry
+python -m frctrack season-check --year Y [--matches K... --n 6 --no-camera --cpu]  # is the game ready? clock, stream score, camera
 python -m frctrack refine-calibration [--events E... --frames --dry-run]   # refit cameras to the tags
 python -m frctrack event --event E [--quals-only]                  # download, auto-calibrate, track, profile
 python -m frctrack train-ocr [--name --init --synth-only --synth-samples --synth-epochs --workers]
@@ -355,8 +378,10 @@ Current results (2026-10-09, reader and identity rows 2026-12-10; held-out = `sp
 |---|---|
 | Harvest | 2,559 events / 220,587 matches crawled (2005–2026), 3,144 selected; harvest continues through YouTube bot-check cool-downs |
 | Detector (reviewed test set `tT`: 103 held-out frames, 479 robots both reviewers boxed) | vM1 (YOLO11m, 50 epochs on ~1,230 reviewed frames x3 + 3,228 tracker-mined frames) mAP50-95 0.677, robots found 89% / correct 97% at conf 0.5 and 96% / 92% at 0.3, left/right box edges within ~1.4 px of the reviewed boxes; the earlier v2 (auto + cylinder labels): mAP50-95 0.120, robots found 49%. **Adopted** over vA0 (YOLO11s, 0.663) on box fit and precision; recall at 0.5 is 0.6 points lower, inside the noise of 103 frames |
+| Detector vH2 (vM1 retrained with 334 hand-labelled hard frames, mostly from low cameras), fused with vA0 | Nine box-labelled matches of events it did not train on, whole tracker, against vM1+vA0: visible robot with nothing on it 5.5% -> 3.9% (worst match 14.3% -> 11.4%), right team 91.0% -> 92.9%, wrong 1.11% -> 0.84%; a marker moving to another robot: median per match 4 -> 0 but total 37 -> 45 (lasting 4 s or more 11 -> 19), the rise all on the three low-camera matches. Boxes found by the detector alone: 89.6% -> 92.7%, same false boxes. **Adopted.** That low cameras needed more examples was learnt from these matches |
 | Calibration | leave-one-out field-position error median 3.4 cm, p90 14 cm (549 tag/landmark groups, 51 events; 39 of 56 calibrated events refitted to searched tags, the rest show too few). Before the refit, on the 108 groups there then were: 6.4 cm, 41 cm. Several fits had been 25-65 px off at the end walls |
 | Auto calibration (keypoints v2) | 7/7 held-out events calibrated; field positions vs hand calibration median 0.19 m, p90 0.52 m (worst event median 0.50 m) |
+| Camera set-up, keypoints v3b (in use) | v2 plus pictures from 89 more events, none of them tested on. On 24 random 2026 events: 23 set up, 18 confirmed on 8 or more field tags (v2: 16), all 23 judged right by eye from the drawn field lines (v2: 22) |
 | Tracking sanity | all runs: 100% of positions in field+0.5 m, max speed ≤ 5.0 m/s |
 | Bumper reader v6 (text transformer; v5 retrained with 29,372 more crops from 118 matches) | val top-1 0.961 (v5: 0.935, the earlier v3: 0.877); at quality ≥ 0.2 all reads right, 82% of them (v5: 34%, v3: 27%). In full runs with the extra detection pass, right team on the four hand-tracked matches 85.6% -> 86.4% |
 | In-video detection (104 random in-play frames of the 7 held-out matches, reviewer-boxed; 423 robots in the main field view) | pipeline output finds 90.3% (raw fused detector 89.1%) with tracker thresholds conf_high 0.1 / init_conf 0.2 / detector floor 0.05; the earlier settings (0.3 / 0.6 / 0.1) found 87.2%. Coverage 65.2% of 6 robot slots per in-play frame (61.3% before), team identity 93.1% (92.2%). Detection on still test frames (96%) overstates this: it counts inset robots and clearer frames. Target 97%; the remaining misses are small robots (<60 px: 84% found) and robots the detector scores below 0.1 or does not see |

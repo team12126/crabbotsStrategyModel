@@ -22,7 +22,7 @@ from frctrack.identity.appearance import Embedder, robot_picture
 from frctrack.identity.locker import IdentityLocker
 from frctrack.identity.ocr import load_reader
 from frctrack.identity.schedule import MatchSchedule
-from frctrack.identity.tracklets import TrackLog, save_log, solve_identities
+from frctrack.identity.tracklets import TrackLog, hide_unsure, save_log, solve_identities
 from frctrack.ingest.cuts import CutDetector
 from frctrack.ingest.match_clock import ClockError, MatchClock, TimerReader, read_clock
 from frctrack.ingest.video import VideoReader
@@ -380,7 +380,9 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
     # Undetected stretches: interpolate between detections or hold, never drift, and only for so long.
     off = cfg.tracking.offline
     fill_gaps(df, sc.max_speed, max_interp_s=off.max_interp_s if offline else cfg.tracking.max_interp_s,
-              max_hold_s=off.max_hold_s if offline else cfg.tracking.max_hold_s, name_held_s=cfg.tracking.name_held_s)
+              max_hold_s=off.max_hold_s if offline else cfg.tracking.max_hold_s, name_held_s=cfg.tracking.name_held_s,
+              name_near_s=off.name_near_s if offline else 0.0)          # offline: one track per robot
+    hide_unsure(df, tracklets, cfg.identity.appearance_min_agree)      # look-alike robots: numbers only where read
     write_tracks(df, out_dir)
     with open(out_dir / "identity_events.jsonl", "w") as f:
         for e in locker.events:
@@ -398,6 +400,7 @@ def run_match(cfg: Config, season: SeasonConfig, field: Field | None, schedule: 
             "association": "offline" if offline else "online", "person_filter": people is not None,
             "ocr_model": str(ocr_dir) if ocr else None, "detector": "+".join(str(w) for w in det_w), "detector_tta": cfg.detection.tta,
             "n_reads": len(tl_reads), "n_tracklets": len(tracklets), "n_identity_events": len(locker.events),
+            "appearance_agreement": {t.alliance: round(t.agreement, 3) for t in tracklets},
             "git": _git_sha(), "seconds": round(time.time() - t_start, 1)}
     (out_dir / "run_meta.json").write_text(json.dumps(meta, indent=2))
     if render:
@@ -423,7 +426,7 @@ def render_run(cfg: Config, run_dir: Path) -> Path:
                 return np.full((len(xy), 2), np.nan)
             return FloorMap(cams[regs[i]["ref"]], np.array(regs[i]["M"])).to_pixel(xy)
     else:
-        project = lambda f, xy: xy  # noqa: E731
+        project = None                              # positions are pixels already
     out = run_dir / "annotated.mp4"
     render_video(Path(meta["video"]), df, out, meta["fps"], meta["match_key"], project)
     return out

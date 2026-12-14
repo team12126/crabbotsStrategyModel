@@ -2,7 +2,9 @@
 AprilTag centres/corners from the WPILib layout), floor landmarks and points along floor lines.
 
 Unknowns are focal length, rotation, translation and one radial distortion term k1 (principal
-point fixed at the centre of the calibrated view, square pixels). A few tags plus a couple of
+point fixed at the centre of the calibrated view, square pixels). A wide lens bends more than one
+term can follow out to the picture's corners (the model folds back on itself there), so such a
+lens gets a second term k2. A few tags plus a couple of
 floor lines determine the camera well even when the floor itself is barely visible. Pixel <->
 floor mapping undistorts, then uses the exact floor homography K [r1 r2 t].
 """
@@ -27,6 +29,7 @@ class Camera:
     rvec: np.ndarray
     tvec: np.ndarray
     k1: float = 0.0
+    k2: float = 0.0
 
     @property
     def K(self) -> np.ndarray:
@@ -34,7 +37,7 @@ class Camera:
 
     @property
     def dist(self) -> np.ndarray:
-        return np.array([self.k1, 0.0, 0.0, 0.0, 0.0])
+        return np.array([self.k1, self.k2, 0.0, 0.0, 0.0])
 
     def project(self, X: np.ndarray) -> np.ndarray:
         px, _ = cv2.projectPoints(np.asarray(X, float).reshape(-1, 1, 3), self.rvec, self.tvec, self.K, self.dist)
@@ -42,10 +45,27 @@ class Camera:
 
     def undistort(self, px: np.ndarray) -> np.ndarray:
         """Distorted image pixels -> ideal (pinhole) pixels."""
-        if self.k1 == 0.0:
-            return np.asarray(px, float).reshape(-1, 2)
-        u = cv2.undistortPoints(np.asarray(px, float).reshape(-1, 1, 2), self.K, self.dist, P=self.K)
-        return u.reshape(-1, 2)
+        px = np.asarray(px, float).reshape(-1, 2)
+        if self.k1 == 0.0 and self.k2 == 0.0:
+            return px
+        # Newton's method on the radius; OpenCV's few fixed-point steps do not converge for wide lenses.
+        centre = np.array([self.cx, self.cy])
+        d = (px - centre) / self.f
+        rd = np.linalg.norm(d, axis=1)
+        limit = self.fold_radius()
+        r = np.minimum(rd, limit)
+        for _ in range(30):
+            r2 = r * r
+            slope = 1 + 3 * self.k1 * r2 + 5 * self.k2 * r2 * r2
+            r = np.clip(r - (r * (1 + self.k1 * r2 + self.k2 * r2 * r2) - rd) / np.maximum(slope, 0.05), 0.0, limit)
+        return centre + d * np.divide(r, rd, out=np.ones_like(r), where=rd > 1e-12)[:, None] * self.f
+
+    def fold_radius(self) -> float:
+        """Undistorted radius (focal lengths from the principal point) at which the lens model turns back on
+        itself, beyond which it describes nothing; infinite if it never does."""
+        roots = np.roots([5 * self.k2, 3 * self.k1, 1.0])      # slope of r (1 + k1 r^2 + k2 r^4), in r^2
+        real = [z.real for z in roots if abs(z.imag) < 1e-12 and z.real > 0]
+        return float(np.sqrt(min(real))) if real else float("inf")
 
     def floor_homography(self) -> np.ndarray:
         """Ideal (undistorted) homography: field (x, y, z=0) -> pixel."""
@@ -65,12 +85,14 @@ class Camera:
         return (-R.T @ self.tvec.reshape(3)).ravel()
 
     def to_json(self) -> dict:
-        return {"f": self.f, "cx": self.cx, "cy": self.cy, "k1": self.k1,
-                "rvec": np.asarray(self.rvec).ravel().tolist(), "tvec": np.asarray(self.tvec).ravel().tolist()}
+        d = {"f": self.f, "cx": self.cx, "cy": self.cy, "k1": self.k1,
+             "rvec": np.asarray(self.rvec).ravel().tolist(), "tvec": np.asarray(self.tvec).ravel().tolist()}
+        return d | {"k2": self.k2} if self.k2 else d
 
     @classmethod
     def from_json(cls, d: dict) -> "Camera":
-        return cls(d["f"], d["cx"], d["cy"], np.asarray(d["rvec"], float), np.asarray(d["tvec"], float), d.get("k1", 0.0))
+        return cls(d["f"], d["cx"], d["cy"], np.asarray(d["rvec"], float), np.asarray(d["tvec"], float),
+                   d.get("k1", 0.0), d.get("k2", 0.0))
 
 
 @dataclass
@@ -184,12 +206,13 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
     X_obs = np.array([known3d[k] for k in obs]) if obs else np.zeros((0, 3))
     x_obs = np.array(list(obs.values())) if obs else np.zeros((0, 2))
 
-    def unpack(p):
-        px, py = (float(p[-2]), float(p[-1])) if fit_centre else (cx, cy)
-        return Camera(float(np.exp(p[0])), px, py, p[1:4].copy(), p[4:7].copy(), float(p[7]) if fit_k1 else 0.0)
+    def unpack(p, wide=False):
+        px, py = (float(p[8]), float(p[9])) if fit_centre else (cx, cy)
+        return Camera(float(np.exp(p[0])), px, py, p[1:4].copy(), p[4:7].copy(), float(p[7]) if fit_k1 else 0.0,
+                      float(p[-1]) if wide else 0.0)
 
-    def residuals(p):
-        cam = unpack(p)
+    def residuals(p, wide=False):
+        cam = unpack(p, wide)
         r = []
         if len(X_obs):
             r.append((cam.project(X_obs) - x_obs).ravel())
@@ -203,12 +226,14 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
                 und = cam.undistort(pts)
                 r.append(np.hstack([und, np.ones((len(und), 1))]) @ ln)
         if fit_k1:
-            r.append(np.array([p[7] * 20.0]))       # weak prior: k1 ~ 0 (k1 = 0.1 costs 2 px)
+            r.append(np.array([p[7] * (5.0 if wide else 20.0)]))  # weak prior: k1 ~ 0 (k1 = 0.1 costs 2 px)
         if fit_centre:                              # ... and the principal point ~ center (200 px costs 2 px)
-            r.append((p[-2:] - [cx, cy]) * 0.01)
+            r.append((p[8:10] - [cx, cy]) * 0.01)
+        if wide:                                    # k2 ~ 0, but enough of it that the model never folds back
+            r.append(np.array([p[-1] * 10.0, 300.0 * max(0.0, 0.46 * p[7] ** 2 - p[-1])]))
         return np.concatenate(r)
 
-    best = None
+    best, best_x = None, None
     for g in f_guesses:
         f = g * width_px
         K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
@@ -229,10 +254,29 @@ def fit_camera(points: dict[str, list[float]], known3d: dict[str, np.ndarray],
             cam = unpack(sol.x)
             in_front = (cv2.Rodrigues(cam.rvec)[0] @ init_X.T + cam.tvec.reshape(3, 1))[2].min() > 0
             if in_front and plausible(cam) and abs(cam.k1) < 0.5 and (best is None or rms < best[1]):
-                best = (cam, rms)
+                best, best_x = (cam, rms), sol.x
     if best is None:
         raise ValueError("camera fit failed (no plausible solution; add non-collinear observations)")
+    if fit_k1 and len(obs) >= 8 and _folded(best[0], known3d, (cx, cy), width_px) > 0.005:
+        sol = least_squares(residuals, np.append(best_x, 0.46 * best[0].k1 ** 2), loss="soft_l1", f_scale=3.0, args=(True,))
+        res = residuals(sol.x, True)[:-(n_prior + 2)]
+        wide, rms = unpack(sol.x, True), float(np.sqrt(np.mean(res ** 2)))
+        in_front = (cv2.Rodrigues(wide.rvec)[0] @ init_X.T + wide.tvec.reshape(3, 1))[2].min() > 0
+        if in_front and plausible(wide) and abs(wide.k1) < 0.7 and rms <= best[1] + 0.5:
+            return wide, rms
     return best
+
+
+def _folded(cam: Camera, known3d: dict[str, np.ndarray], centre: tuple[float, float], width_px: float) -> float:
+    """Share of the field floor in the view (`width_px` wide, `centre` in its middle) that the lens model cannot
+    describe: it has turned back on itself there, so pixels cannot be mapped to the floor."""
+    lo, hi = np.array(list(known3d.values()))[:, :2].min(axis=0), np.array(list(known3d.values()))[:, :2].max(axis=0)
+    floor = np.array([(x, y, 0.0) for x in np.linspace(lo[0], hi[0], 40) for y in np.linspace(lo[1], hi[1], 20)])
+    c = floor @ cv2.Rodrigues(cam.rvec)[0].T + np.asarray(cam.tvec).reshape(3)
+    px = cam.project(floor)
+    seen = (c[:, 2] > 0.5) & (np.abs(px[:, 0] - centre[0]) < width_px / 2) & (px[:, 1] > 0) & (px[:, 1] < 2 * centre[1])
+    beyond = np.hypot(c[:, 0], c[:, 1]) / np.maximum(c[:, 2], 1e-6) > 0.98 * cam.fold_radius()
+    return float((seen & beyond).sum() / max(1, seen.sum()))
 
 
 def plausible(cam: Camera, min_height: float = 2.0, max_height: float = 40.0, max_dist: float = 80.0) -> bool:

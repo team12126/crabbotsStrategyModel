@@ -1,6 +1,7 @@
 """Typed configuration loaded from YAML. Unknown keys are an error."""
 from __future__ import annotations
 
+import os
 import types
 import typing
 from dataclasses import dataclass, fields, is_dataclass
@@ -133,6 +134,7 @@ class CalibrationConfig:
     max_reproj_px: float = 8.0
     field_margin_m: float = 0.5
     centre_offset_m: float = 0.0      # reported position = this far beyond the bumper's near edge (robot centre)
+    keypoints: str = "v3b"            # field keypoint model (data/models/keypoints/<name>) for the automatic camera set-up
 
 
 @dataclass(frozen=True)
@@ -142,7 +144,7 @@ class DetectionConfig:
     imgsz: int = 1280
     conf_low: float = 0.1
     conf_high: float = 0.5
-    alliance_min_p: float = 0.8
+    alliance_min_p: float = 0.0        # the detector's class says the alliance (a bumper-colour check can overrule it only above this)
     epochs_pretrain: int = 60
     epochs_finetune: int = 100
     batch: int = 8
@@ -173,6 +175,8 @@ class SpaceConfig:
 class OfflineConfig:
     """Whole-match association (tracking/offline.py). Distances in metres, times in seconds."""
     min_conf: float = 0.05            # weaker detections are not used
+    plan_conf: float = 0.0            # above min_conf: only detections this sure choose the paths; weaker ones carry them on
+    faint_gap_s: float = 1.0          # ... for as long as there is one at least this often
     piece_gap_s: float = 0.4          # a piece ends after this long without a detection
     piece_gate_m: float = 0.8         # ... and takes detections this close to where it is heading (+ speed x gap)
     piece_speed: float = 4.0
@@ -201,6 +205,7 @@ class OfflineConfig:
     break_dist_m: float = 1.0         # ... a step this large, the team is decided afresh
     max_interp_s: float = 12.0        # output: interpolate between detections across gaps up to this long
     max_hold_s: float = 1.0           # output: report a lost robot at its last detection this long
+    name_near_s: float = 3.0          # output: an unnamed end of a gap counts as the team its track had this near
 
 
 @dataclass(frozen=True)
@@ -269,8 +274,11 @@ class IdentityConfig:
     appearance_min_examples: int = 5    # a team needs this many pictures to be compared with
     appearance_ridge: float = 0.001
     appearance_weight: float = 1.0
+    appearance_repeat: int = 0          # pictures from one place count at most this often (0 = all count)
     appearance_temperature: float = 0.1
     appearance_unknown: float = 0.33    # score of a team that has no pictures yet
+    appearance_min_agree: float = 0.95  # appearance naming the read robot less often than this: the robots look
+    # alike, and that alliance shows numbers only where a bumper was read (0 = off)
     hide_contradicted: bool = True      # do not show a name the stretch's own evidence speaks against
     hidden_mate_m: float = 0.0          # no name without a read where a teammate has just vanished this close (0 = off)
     hidden_mate_s: float = 5.0          # ... "just": it was last detected within this long
@@ -361,8 +369,13 @@ def _build(cls, data, where: str):
 
 
 def load_config(path: Path) -> Config:
+    """FRCTRACK_DATA and FRCTRACK_RUNS in the environment replace paths.data and paths.runs: an installed app keeps
+    both in the user's own folder and says where when it starts the program and every step it runs."""
     path = Path(path)
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    for key, var in (("data", "FRCTRACK_DATA"), ("runs", "FRCTRACK_RUNS")):
+        if os.environ.get(var):
+            raw.setdefault("paths", {})[key] = os.environ[var]
     cfg = _build(Config, raw, path.name)
     base = path.resolve().parent
     paths = PathsConfig(

@@ -62,14 +62,33 @@ def _segment(t, z, R, q_accel, max_speed, coast_tau_s, v_sigma) -> np.ndarray:
     return out
 
 
+def _name_near(team, t, rows, i: int, step: int, within_s: float) -> int:
+    """The team of detection `i`; if it has none, the nearest named detection of the same track walking from it
+    (`step` -1 back, +1 on) over detections at most 1 s apart and at most `within_s` from `i`. -1 if there is none."""
+    k, here = int(rows.searchsorted(i)), i
+    while 0 <= k < len(rows):
+        row = rows[k]
+        if team[row] >= 0:
+            if row == i or (abs(t[row] - t[i]) <= within_s and abs(t[row] - t[here]) <= 1.0):
+                return int(team[row])
+            break
+        if abs(t[row] - t[i]) > within_s or abs(t[row] - t[here]) > 1.0:
+            break
+        here, k = row, k + step
+    return -1
+
+
 def fill_gaps(tracks, max_speed: float, margin_m: float = 0.5, max_interp_s: float = 0.0, max_hold_s: float = 0.0,
-              name_held_s: float = -1.0):
+              name_held_s: float = -1.0, name_near_s: float = 0.0):
     """Offline positions while a robot is not detected (in place, on the per-frame table): a gap between two
     detections of the same team, reachable at `max_speed`, is interpolated linearly; any other gap (team
     changes, too far, or no later detection) holds the last detected position instead of extrapolating.
     A position far from any detection is a guess: gaps longer than `max_interp_s` are not interpolated, and a held
     position is reported for at most `max_hold_s` (0 = no limit), after which the robot has no position.
     A held position may be where another robot now is, so it keeps its team only for `name_held_s` (-1 = no limit).
+    A robot half out of sight often ends in a few detections that carry no name: where one track is one robot,
+    `name_near_s` lets such an end count as the team its track had that shortly before (or after), and the gap is
+    bridged and named like any other (0 = off).
     Sets `pos_source`: 0 detected, 1 interpolated, 2 held at the last detection or unknown; vx/vy follow."""
     import numpy as np
     import pandas as pd
@@ -88,12 +107,18 @@ def fill_gaps(tracks, max_speed: float, margin_m: float = 0.5, max_interp_s: flo
             if b - a <= 1:
                 continue
             gap = slice(a + 1, b)
-            if b < len(xy) and team[a] >= 0 and team[a] == team[b] and \
+            first, then = team[a], team[b] if b < len(xy) else -1
+            if name_near_s and b < len(xy):
+                first = _name_near(team, t, rows, a, -1, name_near_s)
+                then = _name_near(team, t, rows, b, +1, name_near_s)
+            if b < len(xy) and first >= 0 and first == then and \
                     (not max_interp_s or t[b] - t[a] <= max_interp_s) and \
                     np.linalg.norm(xy[b] - xy[a]) <= max_speed * (t[b] - t[a]) + margin_m:
                 w = ((t[gap] - t[a]) / max(t[b] - t[a], 1e-9))[:, None]
                 xy[gap] = (1 - w) * xy[a] + w * xy[b]
                 src[gap] = 1
+                if team[a] != first or team[b] != first:        # (named ends: the gap carries the name already)
+                    tracks.loc[idx[gap], "team"] = int(first)
             else:
                 xy[gap] = xy[a]
                 if max_hold_s:

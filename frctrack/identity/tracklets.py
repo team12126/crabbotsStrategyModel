@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+import pandas as pd
 from scipy.optimize import LinearConstraint, milp
 from scipy.sparse import lil_matrix
 
@@ -43,6 +44,7 @@ class Tracklet:
     confidence: float = 0.0      # posterior of the assigned team from this tracklet's reads
     locked: bool = False         # decided with posterior >= lock_p from >= lock_min_reads reads
     reads: list = field(default_factory=list)   # (row, clipped log-probs) of accepted reads
+    agreement: float = 1.0       # of its alliance: how often appearance names the robot its bumper reads say
 
 
 @dataclass
@@ -347,10 +349,12 @@ def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
     tracklets = build_tracklets(log, cfg, fps)
     discount_repeats(tracklets, log, cfg)
     assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
+    agreement: dict[str, float] = {}      # per alliance, see looks.stretch_scores
     if log.looks is not None and len(log.looks[0]) and cfg.appearance_weight > 0:
         # Once more, with each stretch also compared with what each team looks like where the reads were sure.
         rows, tids, vectors = log.looks
-        add_evidence(tracklets, stretch_scores(tracklets, vectors, rows, tids, log.n_frames, cfg), cfg)
+        scores = stretch_scores(tracklets, vectors, rows, tids, log.n_frames, cfg, log.pos, agreement)
+        add_evidence(tracklets, scores, cfg)
         assign(tracklets, lock_p=cfg.lock_p, lock_min_reads=cfg.lock_min_reads)
     team_idx, conf, locked = frame_identities(tracklets, log.n_frames)
     tracklet_id = np.full((log.n_frames, 6), -1)
@@ -373,7 +377,27 @@ def solve_identities(log: TrackLog, cfg: IdentityConfig, fps: float):
             rows_ = slice(tl.f0, tl.f1 + 1)
             if not tl.reads and hidden[rows_, tl.tid].mean() > 0.5:
                 team_idx[rows_, tl.tid], conf[rows_, tl.tid], locked[rows_, tl.tid] = -1, 0.0, False
+    for tl in tracklets:
+        tl.agreement = agreement.get(tl.alliance, 1.0)
     return tracklets, team_idx, conf, locked, tracklet_id
+
+
+def hide_unsure(df: pd.DataFrame, tracklets: list[Tracklet], min_agree: float) -> pd.DataFrame:
+    """Where appearance disagrees with the bumper reads more often than `min_agree` allows, an alliance's robots look
+    alike. Show their numbers only where a bumper was read: on other stretches, and where a position was filled in,
+    a number rests on nothing that tells those robots apart. Only the number shown changes (in place), never a
+    position or which track is which. Returns the rows hidden (frame, track_id, team).
+    (Carrying a number across the gap between two reads of the same team was tried: for each extra right number it
+    added one wrong one in two to four, so those numbers stay hidden.)"""
+    unsure = {t.alliance for t in tracklets if t.agreement < min_agree}
+    read = np.array([bool(t.reads) for t in tracklets] + [False])      # the last: no stretch (-1)
+    unseen = ~read[df["tracklet"].to_numpy(int)] | (df["pos_source"].to_numpy() != 0)
+    mask = df["alliance"].isin(unsure) & df["team"].notna() & unseen
+    hidden = df.loc[mask, ["frame", "track_id", "team"]].copy()
+    df.loc[mask, "team"] = pd.NA
+    df.loc[mask, "identity_confidence"] = 0.0
+    df.loc[mask, "is_locked"] = False
+    return hidden
 
 
 def save_log(log: TrackLog, path) -> None:
