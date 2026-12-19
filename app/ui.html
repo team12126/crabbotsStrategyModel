@@ -854,7 +854,7 @@ async function pickEvent() {
   const ms = await api("/api/matches?event=" + ev.key);
   sel.innerHTML = `<option value="">Choose the match</option>` + ms.map(m => `<option value="${m.key}">${esc(m.label)}</option>`).join("");
 }
-$("up-event").oninput = () => run(pickEvent);
+$("up-event").oninput = () => pickEvent().catch(e => toast(e.message));
 function setUploadFile(path) {
   $("up-path").value = path;
   $("up-file").textContent = path ? baseName(path) : "Drop the video here";
