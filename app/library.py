@@ -232,13 +232,14 @@ class Library:
         rows = self._db("SELECT match_key, comp_level, set_number, match_number, red_teams, blue_teams, video_id "
                         "FROM matches WHERE event_key = ?", (event,))
         rows.sort(key=lambda r: (LEVELS.get(r["comp_level"], 9), r["set_number"] or 0, r["match_number"] or 0))
-        out = []
+        out, online = [], self.online_keys()
         for r in rows:
             key = r["match_key"]
             on_disk = kept_video(self.data, key) is not None
             out.append({"key": key, "label": label_of(key), "red": json.loads(r["red_teams"] or "[]"),
                         "blue": json.loads(r["blue_teams"] or "[]"), "on_disk": on_disk,
-                        "available": on_disk or bool(r["video_id"]), "done": self.has_run(key),
+                        "available": on_disk or bool(r["video_id"]), "done": self.has_run(key), "pulled": self.pulled(key),
+                        "online": key in online and not self.has_run(key),         # someone shared it: downloadable
                         "own": (self.data / "app" / "own" / f"{key}.txt").exists()})
         return out
 
@@ -252,6 +253,20 @@ class Library:
         d = self.run_dir(key)
         return (d / "tracks.parquet").exists() and (d / "run_meta.json").exists()
 
+    def pulled(self, key: str) -> bool:
+        """True when this run was downloaded from the network (it has no video, no camera check)."""
+        try:
+            return self.has_run(key) and self.meta(key).get("source") == "network"
+        except (OSError, ValueError):
+            return False
+
+    def online_keys(self) -> set[str]:
+        """Matches other users have shared, as of the last sync (app/sync.py writes the list); empty when never synced."""
+        try:
+            return set(json.loads((self.data / "app" / "network_index.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError, AttributeError):
+            return set()
+
     def meta(self, key: str) -> dict:
         return json.loads((self.run_dir(key) / "run_meta.json").read_text())
 
@@ -263,6 +278,7 @@ class Library:
                 "red": sched.get("red", []), "blue": sched.get("blue", []),
                 "on_field": meta.get("space") == "field" and int(key[:4]) in self.fields,
                 "placed": meta.get("calibrated_frac"),          # share of the video the camera could be placed in
+                "pulled": meta.get("source") == "network", "camera": (d / "homography.json").exists(),
                 "video": (d / "annotated.mp4").exists(), "replay": (d / "analytics" / "recording.json").exists(),
                 "when": (d / "tracks.parquet").stat().st_mtime}
 

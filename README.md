@@ -4,8 +4,9 @@ Give it the broadcast video of an FRC match. It gives back, for every frame, whe
 is on the field (in metres), which team it is, and which alliance it is on. On top of that it builds the
 score over time, the paths robots drive in autonomous, heatmaps, and a profile for every team.
 
-It uses only the main camera picture and runs on your own computer. Nothing is sent to an online service,
-and nothing is paid for per match.
+It uses only the main camera picture and runs on your own computer. Videos never leave it, and nothing is paid
+for per match. Crabbots Scout can also share finished results (never video) with other teams, but only after you
+sign in and turn that on in Settings; see [network.md](network.md).
 
 How well it works, with charts and the history of the work: **[results.md](results.md)**.
 The full technical description: [SPEC.md](SPEC.md).

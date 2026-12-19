@@ -450,6 +450,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
           <div id="st-menu" class="menuopts"></div></div></div>
         <div class="box"><h2>Your own charts</h2><div class="body"><p class="dim" style="margin:0 0 8px">Every robot's position over time, the scores and the team figures of all processed matches as spreadsheet files (.csv), to use in your own charts and scripts. For one match, press Save data on its Results page.</p>
           <button id="st-data-all">Save data of all matches</button></div></div>
+        <div class="box"><h2>Sharing <span class="n" id="net-state"></span></h2><div class="body" id="net-body"></div></div>
         <div class="box"><h2>This app</h2><div class="body"><dl class="kv" id="st-about"></dl></div></div>
       </div>
     </div>
@@ -459,7 +460,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     <div class="pagehead"><div><h1>Guide</h1><p>How to use it, how to read what it shows, and what to do when something goes wrong.</p></div></div>
     <div class="pagebody">
     <div class="box"><h2>Quick start</h2><div class="body">
-      <p><b>1. Upload video.</b> Choose the game year, drop any FRC match video onto the window (or click the box and choose the file) and give it a name. Press Process. Nothing is uploaded anywhere: the file is read on this computer. The six team numbers are read from the scoreboard on the video, so every robot carries its team number. If the video has no scoreboard, type them under the optional heading.</p>
+      <p><b>1. Upload video.</b> Choose the game year, drop any FRC match video onto the window (or click the box and choose the file) and give it a name. Press Process. The video is never uploaded: the file is read on this computer. Only if you turn on sharing in Settings are the results (robot positions, team numbers, the score as read) shared with other teams. The six team numbers are read from the scoreboard on the video, so every robot carries its team number. If the video has no scoreboard, type them under the optional heading.</p>
       <p><b>2. Queue.</b> One match runs at a time. Count on 12 to 20 minutes per match with the thorough pass, about half that without; longer if other programs are using the graphics card. You can close the window only when the queue is empty.</p>
       <p><b>3. Review.</b> Results has each match. Teams, Autonomous and Rankings look across matches. The search box at the top finds a team or a video from anywhere (press <kbd>/</kbd>).</p>
     </div></div>
@@ -468,6 +469,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
       <p><b>Autonomous.</b> The paths driven in autonomous, drawn as they were played (blue wall on the left, red wall on the right, as in the video). <b>S</b> is where a robot started and <b>E</b> where it ended. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> One team over all its matches, drawn as if it always played from the left side.</p>
       <p><b>Rankings.</b> All teams side by side: their alliance's points and record, distance driven and speed, with a spreadsheet export.</p>
+      <p><b>Sharing matches.</b> Turn it on in Settings, Sharing. Sign in with your team number and email (or Google); once your team is approved, matches other teams have already processed can be downloaded, so nobody tracks the same match twice. Your own matches are shared only if you tick "Share my matches". Only results go: robot positions, team numbers, the score as read. Never the video. A shared match has no annotated video and no camera check on your computer.</p>
       <p><b>Your own charts.</b> Not everyone wants the same numbers. <b>Save data</b> on a Results page (and <b>Save data of all matches</b> in Settings) writes where every robot was over time, the scores and the team figures as .csv files with a README, ready for a spreadsheet or your own scripts. In Settings, Menu, you choose which pages the menu shows.</p>
     </div></div>
     <div class="box"><h2>Reading the map</h2><div class="body">
@@ -499,7 +501,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   </section>
 </main>
 
-<footer><span id="foot-l">RUNS ON THIS COMPUTER · NOTHING IS UPLOADED</span><span id="foot-r"></span></footer>
+<footer><span id="foot-l">RUNS ON THIS COMPUTER · VIDEOS NEVER LEAVE IT</span><span id="foot-r"></span></footer>
 </div>
 
 <div id="setup" hidden>
@@ -511,7 +513,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   <p class="err" id="setup-err"></p>
 </div>
 <div id="toast" role="status"></div>
-<div id="dropzone"><b>Drop the match video here</b><span>mp4, mkv, mov, webm, avi, m4v, ts, flv or wmv. It is read on this computer; nothing is uploaded.</span></div>
+<div id="dropzone"><b>Drop the match video here</b><span>mp4, mkv, mov, webm, avi, m4v, ts, flv or wmv. It is read on this computer; the video is never uploaded.</span></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -732,8 +734,38 @@ async function showSettings() {
   $("st-folders").querySelectorAll("[data-open]").forEach(b => b.onclick = () => api("/api/open", { what: b.dataset.open }).catch(e => toast(e.message)));
   $("st-move").hidden = !s.can_move_data;
   renderMenuOptions();
+  showNetwork();
   $("st-about").innerHTML = [["Version", s.version], ["Graphics card", $("gpu").textContent || "none found"], ["Seasons", s.seasons.join(", ")],
     ["Matches processed", state.overview ? state.overview.matches : "–"]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+}
+/* sharing matches with other teams: sign in, then two switches */
+async function showNetwork() {
+  const n = await api("/api/network").catch(() => ({ unavailable: true }));
+  const box = $("net-body");
+  if (n.unavailable) { $("net-state").textContent = ""; box.innerHTML = '<p class="dim">Not available in this copy of the app.</p>'; return; }
+  $("net-state").textContent = !n.signed_in ? "SIGNED OUT" : n.team_status === "approved" ? "ON" : "WAITING FOR APPROVAL";
+  const note = `<p class="dim" style="margin:0 0 8px">You share the tracking data (robot positions, team numbers, score as read, analytics). You do not share videos. Data comes with no guarantee of accuracy. Blue Alliance data is used under its terms.</p>`;
+  if (!n.signed_in) {
+    box.innerHTML = note + `<div class="formrow"><input type="text" id="net-team" placeholder="Team number" aria-label="Team number" size="8"><input type="text" id="net-email" placeholder="you@example.com" aria-label="Email"></div>
+      <div class="formrow"><button id="net-mail">Email me a sign-in link</button><button id="net-google">Sign in with Google</button></div>
+      <p class="dim" style="margin:8px 0 0">Your team has to be approved before anything is shared with you. Sharing stays off until you turn it on.</p>`;
+    const start = async provider => {
+      try { const r = await api("/api/network", { action: "signin", team: $("net-team").value, email: $("net-email").value, provider });
+        if (r.open) window.open(r.open, "_blank"); else toast("Check your email for the sign-in link."); }
+      catch (e) { toast(e.message); } };
+    $("net-mail").onclick = () => start(""); $("net-google").onclick = () => start("google");
+    return;
+  }
+  const when = n.last_at ? new Date(n.last_at * 1000).toLocaleString() : "not yet";
+  box.innerHTML = note + `<dl class="kv"><dt>Account</dt><dd>${esc(n.email)} (team ${esc(n.team || "?")})</dd><dt>Team</dt><dd>${esc(n.team_status || "unknown")}</dd>
+    <dt>Last sync</dt><dd>${esc(when)}${n.pulled || n.pushed ? ` (got ${n.pulled}, sent ${n.pushed})` : ""}</dd>${n.outbox ? `<dt>Waiting to send</dt><dd>${n.outbox}</dd>` : ""}${n.error ? `<dt>Note</dt><dd>${esc(n.error)}</dd>` : ""}</dl>
+    <div class="menuopts"><label><input type="checkbox" id="net-sync" ${n.sync ? "checked" : ""}> Get matches other teams shared</label>
+    <label><input type="checkbox" id="net-share" ${n.share ? "checked" : ""}> Share my matches (results only, never video)</label></div>
+    <div class="formrow"><button id="net-now">Sync now</button><button id="net-out">Sign out</button></div>`;
+  const set = id => $(id).onchange = () => api("/api/network", { action: "set", net_sync: $("net-sync").checked, net_share: $("net-share").checked }).catch(e => toast(e.message));
+  set("net-sync"); set("net-share");
+  $("net-now").onclick = () => api("/api/network", { action: "sync" }).then(() => toast("Syncing."), e => toast(e.message));
+  $("net-out").onclick = () => api("/api/network", { action: "signout" }).then(showNetwork, e => toast(e.message));
 }
 const MENU = [["results", "Results"], ["teams", "Teams"], ["auto", "Autonomous"], ["rankings", "Rankings"]];     // the pages a team may hide
 function menuHidden() { try { return JSON.parse(localStorage.getItem("scout-menu-hidden") || "[]"); } catch { return []; } }
@@ -878,7 +910,7 @@ function renderResultList() {
   const list = state.results.filter(r => !q || r.key.includes(q) || r.label.toLowerCase().includes(q) || [...r.red, ...r.blue].some(t => String(t) === q));
   $("r-n").textContent = list.length;
   $("rlist").innerHTML = list.map(r => `<div class="row ${r.key === state.match ? "on" : ""}" tabindex="0" data-r="${esc(r.key)}">
-    <div class="top"><b>${esc(r.label)}</b><span class="mono dim">${r.own ? "UPLOAD" : esc(r.event)}</span></div>
+    <div class="top"><b>${esc(r.label)}</b><span class="mono dim">${r.own ? "UPLOAD" : r.pulled ? "SHARED " + esc(r.event) : esc(r.event)}</span></div>
     <div class="sub mono">${r.red.join(" ")}  /  ${r.blue.join(" ")}</div></div>`).join("") || empty("No results match.");
   $("rlist").querySelectorAll("[data-r]").forEach(el => el.onclick = el.onkeydown = ev => {
     if (ev.type === "click" || ev.key === "Enter") go("results/" + el.dataset.r); });
@@ -886,10 +918,11 @@ function renderResultList() {
 $("r-q").oninput = renderResultList;
 async function openMatch(key) {
   const m = await api("/api/match?key=" + key);
-  if (m.own && !m.video && state.view === "video") state.view = "replay";       // an upload has no annotated video
+  if ((m.own || m.pulled) && !m.video && state.view === "video") state.view = "replay";       // an upload has no annotated video
+  if (m.pulled && state.view === "camera") state.view = "replay";                               // nor has a shared match a camera check
   $("r-view").dataset.view = key + "/" + state.view;
-  const views = [...(m.own && !m.video ? [] : [["video", "Annotated video"]]), ["replay", "3D replay"], ["map", "Heatmap & paths"], ["score", "Score"], ["camera", "Camera"]];
-  $("r-head").innerHTML = `<h1>${esc(m.label)}</h1><span class="mono mid">${esc(m.event)}</span>
+  const views = [...((m.own || m.pulled) && !m.video ? [] : [["video", "Annotated video"]]), ["replay", "3D replay"], ["map", "Heatmap & paths"], ["score", "Score"], ...(m.pulled ? [] : [["camera", "Camera"]])];
+  $("r-head").innerHTML = `<h1>${esc(m.label)}</h1><span class="mono mid">${esc(m.event)}</span>${m.pulled ? `<span class="tag" title="Made on another team's computer from the video, and shared with you. It has no video or camera check here.">SHARED BY ANOTHER TEAM</span>` : ""}
     <span class="vs red">RED ${chips(m.red, "red", m.season)}${m.score ? `<b class="points red" title="Last score shown by the stream's counter">${m.score.red}</b>` : ""}</span>
     <span class="vs blue">BLUE ${chips(m.blue, "blue", m.season)}${m.score ? `<b class="points blue" title="Last score shown by the stream's counter">${m.score.blue}</b>` : ""}</span>
     ${m.placed != null && m.placed < 0.9 ? `<span class="tag" title="Where the camera view could not be matched to the field there are no positions">CAMERA PLACED IN ${Math.round(m.placed * 100)}% OF THE VIDEO</span>` : ""}
