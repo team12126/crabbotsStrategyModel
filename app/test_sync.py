@@ -345,10 +345,11 @@ def test_callback_without_a_started_sign_in_or_with_a_wrong_code_is_refused(tmp_
         s.finish_signin("good")
 
 
-def test_google_sign_in_gives_the_address_to_open(tmp_path, fake):
+def test_only_the_email_link_signs_in_and_bad_input_is_refused(tmp_path, fake):
     s = sync(make_lib(tmp_path), fake)
-    url = s.begin_signin("http://localhost:1/auth/callback", team=12126, provider="google")
-    assert "/auth/v1/authorize?" in url and "provider=google" in url and "code_challenge_method=s256" in url and fake.seen == []
+    with pytest.raises(ValueError):                                 # Google is not offered
+        s.begin_signin("http://localhost:1/auth/callback", team=12126, provider="google")
+    assert fake.seen == []
     with pytest.raises(ValueError):
         s.begin_signin("http://localhost:1/auth/callback", email="not an email", team=12126)
     with pytest.raises(ValueError):

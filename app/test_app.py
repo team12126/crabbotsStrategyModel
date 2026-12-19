@@ -419,6 +419,9 @@ def test_an_upload_without_teams_first_has_its_teams_read_from_the_scoreboard(tm
     assert plans[typed] == ["add", "camera", "track"]
     label, args = jobs._commands(jobs.items[0], "teams")[0]
     assert args[:3] == ["read-teams", "--match", bare]
+    jobs.add_own("2026test_qm1", "c.mp4", None, False, False)       # a match picked from the event list: teams come from its schedule
+    assert jobs.items[-1].plan == ["add", "camera", "track"]
+    assert {e["key"] for e in lib.events(2026, every=True)} >= {e["key"] for e in lib.events(2026)}
 
 
 def test_a_teams_autonomous_is_drawn_as_it_was_played(tmp_path):

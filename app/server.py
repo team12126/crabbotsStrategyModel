@@ -164,7 +164,7 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None, net=None) 
         if path == "/api/seasons":
             return lib.seasons()
         if path == "/api/events":
-            return lib.events(int(q["year"]))
+            return lib.events(int(q["year"]), q.get("all") == "1")
         if path == "/api/matches":
             if not EVENT_KEY.fullmatch(q["event"]):
                 raise ValueError("not an event")
@@ -203,8 +203,8 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None, net=None) 
         act = body.get("action")
         if act == "signin":
             redirect = f"http://localhost:{server.server_port}/auth/callback"
-            url = net.begin_signin(redirect, str(body.get("email", "")).strip(), int(body.get("team") or 0), str(body.get("provider", "")))
-            return {"open": url, **net.status()}
+            net.begin_signin(redirect, str(body.get("email", "")).strip(), int(body.get("team") or 0))
+            return net.status()
         if act == "signout":
             net.sign_out()
         elif act == "set":

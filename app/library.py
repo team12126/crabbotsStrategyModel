@@ -220,10 +220,11 @@ class Library:
     def calibrated(self, event: str) -> bool:
         return any((self.data / "calib" / event).glob("*.json"))
 
-    def events(self, year: int) -> list[dict]:
+    def events(self, year: int, every: bool = False) -> list[dict]:
+        """Events with a stream video; `every` = all events that have matches (the Upload page picks from these)."""
         rows = self._db("SELECT e.event_key AS key, e.name, e.start_date AS date, COUNT(m.video_id) AS videos "
                         "FROM events e JOIN matches m ON m.event_key = e.event_key WHERE e.year = ? "
-                        "GROUP BY e.event_key HAVING COUNT(m.video_id) > 0 ORDER BY e.start_date, e.name", (year,))
+                        f"GROUP BY e.event_key {'' if every else 'HAVING COUNT(m.video_id) > 0'} ORDER BY e.start_date, e.name", (year,))
         for r in rows:
             r["camera_ready"] = self.calibrated(r["key"])
         return rows

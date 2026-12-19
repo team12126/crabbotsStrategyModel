@@ -5,6 +5,7 @@ bundle is what it claims to be. Unpacking it into `runs/<key>/` makes the app tr
 from __future__ import annotations
 
 import json
+import math
 import zipfile
 from pathlib import Path
 
@@ -30,6 +31,17 @@ def _model(path: str | None) -> str:
     return "+".join((Path(p).parent if Path(p).suffix else Path(p)).name for p in (path or "").split("+") if p) or "?"
 
 
+def _finite(v):
+    """NaN/inf become null: Python writes them bare, which is not valid JSON, and the network's checker could not read the file."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_finite(x) for x in v]
+    return v
+
+
 def pipeline(meta: dict) -> str:
     # ponytail: model folder names stand in for a pipeline generation; a real counter once the tracker has one.
     return f"det={_model(meta.get('detector'))};ocr={_model(meta.get('ocr_model'))};tta={int(bool(meta.get('detector_tta')))}"
@@ -50,7 +62,7 @@ def export(run_dir: Path, out: Path) -> dict:
     tracks = pd.read_parquet(run_dir / "tracks.parquet")
     tracks = corrections.apply(tracks, fixes)[[c for c in TRACK_COLUMNS if c in tracks.columns]]
     scored = (run_dir / "scores.csv").exists() and bool(pd.read_csv(run_dir / "scores.csv")[["red", "blue"]].to_numpy().any())
-    shared = {k: meta[k] for k in META_KEYS if k in meta}
+    shared = _finite({k: meta[k] for k in META_KEYS if k in meta})
     shared.update(schema_version=SCHEMA_VERSION, app_version=__version__, pipeline=pipeline(meta),
                   quality=quality(meta, scored), fixed=bool(fixes))
     out = Path(out)

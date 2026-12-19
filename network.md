@@ -228,3 +228,22 @@ Both keep the user in control. Never publish an upload under a guessed key silen
 5. **Which season fields exist locally**: a bundle for a season with no `config/fields/<year>.yaml` can't be displayed (`on_field` is false). Sync should only pull seasons the installed app supports.
 6. **Windows packaging**: no new library is required if the Supabase REST endpoints are called with `requests` (already shipped). Avoid `supabase-py` to keep the installer unchanged.
 7. **Who is liable for what is uploaded**: the usage note covers tracking data; confirm no Blue Alliance or FIRST terms are broken by republishing derived positions. Low risk, but check the Blue Alliance API terms once.
+
+## Update 2026-12-19: Upload now picks a real match (settles the "uploads have no real key" problem)
+
+Decision (Sam, 2026-12-19): the Upload page asks for the competition and the match, so every upload gets a real Blue Alliance key and can be shared.
+
+What changed
+- `app/ui.html` Upload page: step 3 is a searchable competition box (a `<datalist>` of `Event name (2026xxxx)`), step 4 a match `<select>` (Qual 1.., then Eighth/Quarter/Semi/Final). The Name field and the six-team grid are gone; "match starts at" stays for videos with no scoreboard clock. Submitting calls the existing `/api/import` with the chosen match key.
+- `app/library.py` `events(year, every=False)`: with `every` it lists all events that have matches, not only those with a stream video. `app/server.py` passes it from `/api/events?year=..&all=1`.
+- `app/jobs.py` `add_own`: a match with a real key skips the "teams" (read from scoreboard) step; its teams come from the schedule. Made-up `2026uXXXXXX_qm1` uploads still read them.
+- Test added in `app/test_app.py`. The old `/api/upload` route and `Library.new_upload` are now unused (still tested); delete when sure they are not wanted.
+
+Resulting flow
+Upload with a picked match -> process -> `Sync.shareable` accepts it (real key, in the match list, teams match the schedule, placed on the field) -> pushed -> auto-check Edge Function `review-bundle` -> others see it as "online" for that key and pull it.
+
+Known gaps
+- Events have no week/district column; the list shows name and key only.
+- A picked match uses the event's shared camera setup, not one of its own; a different angle at an already-set-up event reuses it.
+- Re-uploading to a match that already has results re-processes it with no warning.
+- Not yet exercised end to end in the real app (first real share test still pending).

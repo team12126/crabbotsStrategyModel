@@ -100,8 +100,9 @@ class Jobs:
             if any(j.match == match and j.state in ("waiting", "running") for j in self.items):
                 return []
             job = Job(next(self._ids), match, thorough, video, source=source, start_s=start_s)
-            rec = self.lib.own(match) or {}
-            given = len(rec.get("red") or []) == 3 and len(rec.get("blue") or []) == 3
+            rec = self.lib.own(match)
+            # a match with a real key has its six teams from the schedule; only a made-up upload may need them read
+            given = rec is None or (len(rec.get("red") or []) == 3 and len(rec.get("blue") or []) == 3)
             job.plan = ["add"] + ([] if given else ["teams"]) + ["camera", "thorough" if thorough else "track"] + (["video"] if video else [])
             self.items.append(job)
             self._wake.notify_all()
