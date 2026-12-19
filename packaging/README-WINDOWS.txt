@@ -37,7 +37,7 @@ INSTALL
 
 USE
   Start "Crabbots Scout" from the Start menu or the desktop. The Home page tells you what to do first.
-  "Upload video" is the main way in: drop any FRC match video on the window, choose the year, give it a name and press
+  "Upload video" is the main way in: drop any FRC match video on the window, choose the year, competition and match and press
   Process. The six team numbers are read from the scoreboard in the video; if it has none, you type them.
   "Match directory" lists the matches of the supported seasons, for matches you want by event and number.
   The Guide page explains every screen.

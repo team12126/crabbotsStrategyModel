@@ -164,7 +164,7 @@ def make_server(lib: Library, jobs: Jobs, port: int = 0, seeder=None, net=None) 
         if path == "/api/seasons":
             return lib.seasons()
         if path == "/api/events":
-            return lib.events(int(q["year"]))
+            return lib.events(int(q["year"]), q.get("all") == "1")
         if path == "/api/matches":
             if not EVENT_KEY.fullmatch(q["event"]):
                 raise ValueError("not an event")

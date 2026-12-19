@@ -311,10 +311,10 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
       <div class="pa"><button class="primary" data-go="upload">Upload a video</button></div></div>
     <div class="pagebody">
       <div class="box s12" id="h-upload"><div class="body">
-        <div class="dropbig" id="h-drop" tabindex="0" role="button" aria-label="Upload a video"><b>Upload any FRC match video</b><span>Drop the file here, or click. Then choose the year and give it a name.</span></div></div></div>
+        <div class="dropbig" id="h-drop" tabindex="0" role="button" aria-label="Upload a video"><b>Upload any FRC match video</b><span>Drop the file here, or click. Then choose the competition and the match.</span></div></div></div>
       <div class="box s12" id="h-start" hidden><h2>Start here</h2>
         <div class="steps">
-          <div class="step"><em>1</em><h3>Upload a video</h3><p>Choose the year, drop any FRC match video onto the window and give it a name. A livestream you downloaded works.</p>
+          <div class="step"><em>1</em><h3>Upload a video</h3><p>Choose the year, drop any FRC match video onto the window, then pick the competition and the match. A livestream you downloaded works.</p>
             <button class="primary" data-go="upload">Upload a video</button></div>
           <div class="step"><em>2</em><h3>Let it process</h3><p>Robots are tracked one video at a time, 12 to 20 minutes each on a free graphics card. Leave the app open.</p>
             <button data-go="queue">Open queue</button></div>
@@ -347,17 +347,16 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
   </section>
 
   <section class="page" id="upload">
-    <div class="pagehead"><div><h1>Upload video</h1><p>Any FRC match video: a livestream you downloaded or a recording from the stands. Choose the game year, add the video and give it a name.</p></div></div>
+    <div class="pagehead"><div><h1>Upload video</h1><p>Any FRC match video: a livestream you downloaded or a recording from the stands. Choose the game year, add the video, then pick the competition and the match.</p></div></div>
     <div class="pagebody"><div class="box s12 upform"><div class="body">
       <div class="field"><label>1 &middot; Game year</label><span class="seg" id="up-year"></span></div>
       <div class="field"><label>2 &middot; Video</label>
         <div class="dropbig" id="up-drop" tabindex="0" role="button"><b id="up-file">Drop the video here</b><span id="up-hint">or click to choose a file</span></div>
         <input type="text" id="up-path" placeholder="or paste the file's full path" aria-label="Video file"></div>
-      <div class="field"><label for="up-name">3 &middot; Name</label><input type="text" id="up-name" maxlength="80" placeholder="For example: Practice match 3, or Houston Qual 12"></div>
-      <details class="field" id="up-more"><summary>Only if the video has no scoreboard: the team numbers and when the match starts</summary>
-        <div class="teamgrid"><span class="t-red">RED</span><input type="text" inputmode="numeric" maxlength="5" aria-label="Red 1"><input type="text" inputmode="numeric" maxlength="5" aria-label="Red 2"><input type="text" inputmode="numeric" maxlength="5" aria-label="Red 3">
-          <span class="t-blue">BLUE</span><input type="text" inputmode="numeric" maxlength="5" aria-label="Blue 1"><input type="text" inputmode="numeric" maxlength="5" aria-label="Blue 2"><input type="text" inputmode="numeric" maxlength="5" aria-label="Blue 3"></div>
-        <p class="mono dim">The six team numbers are read from the scoreboard on the video. If it has none, type them here: red on the first row, blue on the second.</p>
+      <div class="field"><label for="up-event">3 &middot; Competition</label>
+        <input type="text" id="up-event" list="up-events" autocomplete="off" placeholder="Type to search: Chesapeake, Alexandria, Houston..."><datalist id="up-events"></datalist></div>
+      <div class="field"><label for="up-match">4 &middot; Match</label><select id="up-match" disabled><option value="">Choose a competition first</option></select></div>
+      <details class="field" id="up-more"><summary>Only if the video has no scoreboard clock: when the match starts</summary>
         <input type="text" id="up-start" placeholder="Match starts at (m:ss)" aria-label="Match starts at" title="Only needed if the video has no scoreboard with a match clock"></details>
       <div class="mono dim" id="up-note">The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.</div>
     </div>
@@ -473,7 +472,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     <div class="pagehead"><div><h1>Guide</h1><p>How to use it, how to read what it shows, and what to do when something goes wrong.</p></div></div>
     <div class="pagebody">
     <div class="box"><h2>Quick start</h2><div class="body">
-      <p><b>1. Upload video.</b> Choose the game year, drop any FRC match video onto the window (or click the box and choose the file) and give it a name. Press Process. The video is never uploaded: the file is read on this computer. Only if you turn on sharing in Settings are the results (robot positions, team numbers, the score as read) shared with other teams. The six team numbers are read from the scoreboard on the video, so every robot carries its team number. If the video has no scoreboard, type them under the optional heading.</p>
+      <p><b>1. Upload video.</b> Choose the game year, drop any FRC match video onto the window (or click the box and choose the file), then pick the competition and the match. Press Process. The video is never uploaded: the file is read on this computer. Only if you turn on sharing in Settings are the results (robot positions, team numbers, the score as read) shared with other teams. The six team numbers are read from the scoreboard on the video, so every robot carries its team number. If the video has no scoreboard, type them under the optional heading.</p>
       <p><b>2. Queue.</b> One match runs at a time. Count on 12 to 20 minutes per match with the thorough pass, about half that without; longer if other programs are using the graphics card. You can close the window only when the queue is empty.</p>
       <p><b>3. Review.</b> Results has each match. Teams, Autonomous and Rankings look across matches. The search box at the top finds a team or a video from anywhere (press <kbd>/</kbd>).</p>
     </div></div>
@@ -494,7 +493,6 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     </div></div>
     <div class="box"><h2>When something goes wrong</h2><div class="body">
       <p><b>"The match clock could not be read."</b> The video has no scoreboard clock. Upload it again and enter when the match starts (under the optional heading).</p>
-      <p><b>"The team numbers could not be read from this video's scoreboard."</b> Upload it again and type the six team numbers under the optional heading.</p>
       <p><b>"Automatic camera setup failed for this event."</b> The field could not be found in the picture. Try another match of the same event, or one where the whole field is in view. A new game needs its field points marked by hand once (see docs/new-game.md in the program folder).</p>
       <p><b>"The graphics card ran out of memory."</b> Close other programs that use it. Settings shows whether a card was found.</p>
       <p><b>A page says "not placed on the field".</b> The camera could not be matched to the field in that match. Open Results, Camera, to see where its lines fall.</p>
@@ -842,12 +840,25 @@ async function showUpload() {
   if (!state.upYear || !state.seasons.includes(state.upYear)) state.upYear = state.seasons[0];
   seasonButtons($("up-year"), state.upYear, y => { state.upYear = y; showUpload(); });
   if (state.dropPath) { setUploadFile(state.dropPath); state.dropPath = null; }
+  upEvents = await api("/api/events?year=" + state.upYear + "&all=1");
+  $("up-event").value = ""; pickEvent();
+  $("up-events").innerHTML = upEvents.map(e => `<option value="${esc(eventLabel(e))}"></option>`).join("");
 }
+let upEvents = [];
+const eventLabel = e => `${e.name} (${e.key})`;
+/* The event typed or chosen in the box (exact label from the list), then its matches in the box below. */
+async function pickEvent() {
+  const ev = upEvents.find(e => eventLabel(e) === $("up-event").value), sel = $("up-match");
+  sel.disabled = !ev;
+  if (!ev) { sel.innerHTML = `<option value="">Choose a competition first</option>`; return; }
+  const ms = await api("/api/matches?event=" + ev.key);
+  sel.innerHTML = `<option value="">Choose the match</option>` + ms.map(m => `<option value="${m.key}">${esc(m.label)}</option>`).join("");
+}
+$("up-event").oninput = () => run(pickEvent);
 function setUploadFile(path) {
   $("up-path").value = path;
   $("up-file").textContent = path ? baseName(path) : "Drop the video here";
   $("up-hint").textContent = path ? "Click to choose another file" : "or click to choose a file";
-  if (path && !$("up-name").value.trim()) $("up-name").value = baseName(path).replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").slice(0, 80);
 }
 async function chooseUploadFile() {
   try { const r = await api("/api/pick_file", {}); if (r.path) setUploadFile(r.path); }
@@ -859,14 +870,14 @@ $("up-path").onchange = () => setUploadFile($("up-path").value.trim().replace(/^
 $("h-drop").onclick = () => go("upload");
 $("h-drop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("upload"); } };
 $("up-run").onclick = async () => {
-  const boxes = [...document.querySelectorAll(".teamgrid input")].map(i => i.value.trim());
-  const body = { year: state.upYear, name: $("up-name").value, path: $("up-path").value, start: $("up-start").value,
-    red: boxes.slice(0, 3), blue: boxes.slice(3), thorough: $("up-thorough").checked, video: false };
+  if (!$("up-match").value) { $("up-note").textContent = "Choose the competition and the match first."; return; }
+  const body = { match: $("up-match").value, path: $("up-path").value, start: $("up-start").value,
+    thorough: $("up-thorough").checked, video: false };
   $("up-run").disabled = true;
-  try { await api("/api/upload", body); }
+  try { await api("/api/import", body); }
   catch (e) { $("up-note").textContent = e.message; $("up-run").disabled = false; return; }
   $("up-run").disabled = false;
-  setUploadFile(""); $("up-name").value = $("up-start").value = ""; document.querySelectorAll(".teamgrid input").forEach(i => { i.value = ""; });
+  setUploadFile(""); $("up-start").value = ""; $("up-event").value = ""; pickEvent();
   $("up-note").textContent = "The camera must show the whole field from the side and stay still. Your file is copied; the original is not changed.";
   await pollJobs(); toast("Added to the queue."); go("queue");
 };
