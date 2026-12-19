@@ -58,3 +58,15 @@ def test_corrections_are_baked_in(tmp_path):
     assert bundle.export(run, tmp_path / "b.zip")["fixed"]
     got = pd.read_parquet(bundle.unpack(tmp_path / "b.zip", tmp_path / "c") / "tracks.parquet")
     assert set(got["team"]) == {2} and not (tmp_path / "c" / KEY / "corrections.json").exists()
+
+
+def test_nan_in_meta_is_shared_as_valid_json(tmp_path):
+    """The network's checker is JavaScript: a bare NaN in run_meta.json made it read no teams and reject the bundle."""
+    run = _run(tmp_path / "a")
+    meta = json.loads((run / "run_meta.json").read_text())
+    meta["eval"]["speed_mps"] = float("nan")
+    (run / "run_meta.json").write_text(json.dumps(meta))
+    bundle.export(run, tmp_path / "b.zip")
+    with zipfile.ZipFile(tmp_path / "b.zip") as z:
+        text = z.read("run_meta.json").decode()
+    assert "NaN" not in text and json.loads(text, parse_constant=lambda c: 1 / 0)["eval"]["speed_mps"] is None
