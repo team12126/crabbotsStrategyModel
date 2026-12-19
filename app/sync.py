@@ -66,29 +66,34 @@ class Sync:
         return {"signed_in": self.signed_in(), "email": sess.get("email", ""), "team": sess.get("team"),
                 "team_status": sess.get("team_status", ""), "sync": bool(s.get("net_sync")), "share": bool(s.get("net_share")),
                 "last_at": self.last["at"], "pulled": self.last["pulled"], "pushed": self.last["pushed"],
-                "error": self.last["error"], "outbox": len(list(self.outbox.glob("*.zip"))) if self.outbox.exists() else 0}
+                "error": self.last["error"], "outbox": len(list(self.outbox.glob("*.zip"))) if self.outbox.exists() else 0,
+                "got_total": int(s.get("net_got") or 0), "sent_total": int(s.get("net_sent") or 0), "available": self._available()}
+
+    def _available(self) -> int:
+        """How many matches the network has (from the last pull)."""
+        try:
+            return len(json.loads(self.index.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return 0
 
     def _save_session(self, **changes) -> None:
         sess = {**(self._s().get("net_session") or {}), **changes}
         settings.save(self.lib.data, net_session=sess)
 
     def sign_out(self) -> None:
-        settings.save(self.lib.data, net_session=None, net_sync=None, net_share=None)
+        settings.save(self.lib.data, net_session=None, net_sync=None, net_share=None, net_got=None, net_sent=None)
 
     # ---- sign-in (PKCE: the app opens the browser, Supabase sends the person back to /auth/callback) ---------------
     def begin_signin(self, redirect: str, email: str = "", team: int = 0, provider: str = "") -> str:
-        """Start signing in. With an email, a link is mailed and "" is returned; with a provider ("google"), the address
-        to open in the browser is returned. `redirect` is http://localhost:<port>/auth/callback."""
+        """Start signing in: a link is mailed to `email` and "" is returned. `redirect` is http://localhost:<port>/auth/callback.
+        (`provider` is kept so old callers still work; only the email link is supported.)"""
         if not 1 <= int(team) <= 99999:
             raise ValueError("Give your team number.")
+        if provider:
+            raise ValueError("Sign in with an email link.")
         verifier, challenge = pkce()
         self._pending = (verifier, str(int(team)))
         q = {"code_challenge": challenge, "code_challenge_method": "s256"}
-        if provider:
-            if provider != "google":
-                raise ValueError("Sign in with Google or with an email link.")
-            return requests.Request("GET", f"{self.url}/auth/v1/authorize",
-                                    params={"provider": provider, "redirect_to": redirect, **q}).prepare().url
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email or ""):
             raise ValueError("That does not look like an email address.")
         r = requests.post(f"{self.url}/auth/v1/otp", params={"redirect_to": redirect}, timeout=20,
@@ -316,6 +321,9 @@ class Sync:
             pushed = self.flush() if self.share_on() else 0
             pulled = self.pull() if self.sync_on() else 0
             self.last.update(at=time.time(), pulled=pulled, pushed=pushed, error="")
+            if pulled or pushed:
+                s = self._s()
+                settings.save(self.lib.data, net_got=int(s.get("net_got") or 0) + pulled, net_sent=int(s.get("net_sent") or 0) + pushed)
         except Exception as e:  # noqa: BLE001
             self.last.update(error="Could not reach the network." if isinstance(e, requests.RequestException) else f"{type(e).__name__}: {e}")
 

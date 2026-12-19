@@ -139,6 +139,8 @@ td.mono, .mono { font-family: var(--mono); font-size: 12px; }
 #home .pagebody { grid-template-columns: repeat(12, minmax(0, 1fr)); align-content: start; flex: none; padding-bottom: 6px; }
 .s12 { grid-column: span 12; } .s8 { grid-column: span 8; } .s6 { grid-column: span 6; } .s4 { grid-column: span 4; }
 .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+#net-intro { border: 1px solid var(--line2); background: var(--box); color: var(--ink); padding: 18px 22px; max-width: 460px; }
+#net-intro::backdrop { background: rgba(0,0,0,.6); } #net-intro h2 { margin-bottom: 8px; } #net-intro p { margin: 0 0 8px; }
 .card { border: 1px solid var(--line); background: var(--box); padding: 11px 14px; cursor: pointer; text-align: left; display: block; width: 100%;
   letter-spacing: 0; text-transform: none; font-size: 13px; }
 .card:hover { border-color: var(--accent); }
@@ -286,6 +288,8 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     <a href="#teams" data-tab="teams"><i data-icon="team"></i><span>Teams</span></a>
     <a href="#auto" data-tab="auto"><i data-icon="route"></i><span>Autonomous</span></a>
     <a href="#rankings" data-tab="rankings"><i data-icon="bars"></i><span>Rankings</span></a>
+    <h5>Share</h5>
+    <a href="#network" data-tab="network"><i data-icon="net"></i><span>Network</span></a>
     <h5>App</h5>
     <a href="#settings" data-tab="settings"><i data-icon="gear"></i><span>Settings</span></a>
     <a href="#guide" data-tab="guide"><i data-icon="help"></i><span>Guide</span></a>
@@ -437,6 +441,16 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
     </div>
   </section>
 
+  <section class="page" id="network">
+    <div class="pagehead"><div><h1>Network <span class="n" id="net-state"></span></h1><p>Crabbots Network: matches that teams have processed, shared so nobody tracks the same match twice. Results only, never video.</p></div>
+      <div class="pa"><button class="primary" id="net-now" hidden>Sync now</button></div></div>
+    <div class="pagebody" id="net-page"></div>
+    <dialog id="net-intro"><h2>Crabbots Network</h2>
+      <p>Matches that teams have processed, shared so nobody tracks the same match twice.</p>
+      <p><b>Videos never leave your computer.</b> Only the results are shared: robot positions, team numbers and the score as read. Data comes with no guarantee of accuracy.</p>
+      <div class="formrow"><button class="primary" id="net-intro-ok">Got it</button></div></dialog>
+  </section>
+
   <section class="page" id="settings">
     <div class="pagehead"><div><h1>Settings</h1><p>Where things are kept, what the app needs in order to work.</p></div>
       <div class="pa"><button id="st-copy" title="Copies a short report to paste into a message when something is wrong">Copy report for help</button></div></div>
@@ -450,7 +464,6 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
           <div id="st-menu" class="menuopts"></div></div></div>
         <div class="box"><h2>Your own charts</h2><div class="body"><p class="dim" style="margin:0 0 8px">Every robot's position over time, the scores and the team figures of all processed matches as spreadsheet files (.csv), to use in your own charts and scripts. For one match, press Save data on its Results page.</p>
           <button id="st-data-all">Save data of all matches</button></div></div>
-        <div class="box"><h2>Sharing <span class="n" id="net-state"></span></h2><div class="body" id="net-body"></div></div>
         <div class="box"><h2>This app</h2><div class="body"><dl class="kv" id="st-about"></dl></div></div>
       </div>
     </div>
@@ -469,7 +482,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); padding: 0 6px; co
       <p><b>Autonomous.</b> The paths driven in autonomous, drawn as they were played (blue wall on the left, red wall on the right, as in the video). <b>S</b> is where a robot started and <b>E</b> where it ended. Click a path in the list to pick it out and see where the robot was every 5 seconds.</p>
       <p><b>Teams.</b> One team over all its matches, drawn as if it always played from the left side.</p>
       <p><b>Rankings.</b> All teams side by side: their alliance's points and record, distance driven and speed, with a spreadsheet export.</p>
-      <p><b>Sharing matches.</b> Turn it on in Settings, Sharing. Sign in with your team number and email (or Google); once your team is approved, matches other teams have already processed can be downloaded, so nobody tracks the same match twice. Your own matches are shared only if you tick "Share my matches". Only results go: robot positions, team numbers, the score as read. Never the video. A shared match has no annotated video and no camera check on your computer.</p>
+      <p><b>Sharing matches.</b> Turn it on in Network. Sign in with your team number and email; once your team is approved, matches other teams have already processed can be downloaded, so nobody tracks the same match twice. Your own matches are shared only if you tick "Share my matches". Only results go: robot positions, team numbers, the score as read. Never the video. A shared match has no annotated video and no camera check on your computer.</p>
       <p><b>Your own charts.</b> Not everyone wants the same numbers. <b>Save data</b> on a Results page (and <b>Save data of all matches</b> in Settings) writes where every robot was over time, the scores and the team figures as .csv files with a README, ready for a spreadsheet or your own scripts. In Settings, Menu, you choose which pages the menu shows.</p>
     </div></div>
     <div class="box"><h2>Reading the map</h2><div class="body">
@@ -546,6 +559,7 @@ const ICONS = {
   team: '<circle cx="8" cy="5.2" r="2.4"/><path d="M3.2 13.4c0-2.7 2.1-4.3 4.8-4.3s4.8 1.6 4.8 4.3"/>',
   route: '<circle cx="3.6" cy="12.4" r="1.4"/><circle cx="12.4" cy="3.6" r="1.4"/><path d="M5 12.4h3.2a2.2 2.2 0 0 0 0-4.4H7.8a2.2 2.2 0 0 1 0-4.4H11"/>',
   bars: '<path d="M3.5 13.5V8M8 13.5V2.5M12.5 13.5V5.5"/>',
+  net: '<circle cx="8" cy="3.4" r="1.4"/><circle cx="3.4" cy="12" r="1.4"/><circle cx="12.6" cy="12" r="1.4"/><path d="M7.3 4.6L4.1 10.8M8.7 4.6l3.2 6.2M4.8 12h6.4"/>',
   gear: '<path d="M2.5 5h11M2.5 11h11M6 3v4M10 9v4"/>',
   help: '<circle cx="8" cy="8" r="5.6"/><path d="M6.3 6.4a1.8 1.8 0 1 1 2.6 1.6c-.6.4-.9.8-.9 1.5M8 11.5h.01"/>'
 };
@@ -555,9 +569,9 @@ document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = `<svg vi
 const state = { seasons: [], season: null, teamSeason: null, events: [], event: null, matches: [], picked: new Set(),
   results: [], match: null, view: "video", teams: [], team: null, jobs: [], logJob: null, health: null, quality: null, overview: null,
   autoMode: "team", autoSeason: null, autoTeams: [], autoTeam: null, autoMatch: null, autoPick: null, autoAsk: 0 };
-const PAGES = ["home", "upload", "queue", "results", "auto", "teams", "rankings", "settings", "guide"];
+const PAGES = ["home", "upload", "queue", "results", "auto", "teams", "rankings", "network", "settings", "guide"];
 const TITLES = { home: "Home", upload: "Upload video", queue: "Queue", results: "Results", auto: "Autonomous", teams: "Teams",
-  rankings: "Rankings", settings: "Settings", guide: "Guide" };
+  rankings: "Rankings", network: "Network", settings: "Settings", guide: "Guide" };
 function route() {
   const [tab, a, b, c] = (location.hash.slice(1) || "home").split("/");
   const page = PAGES.includes(tab) ? tab : "home";
@@ -574,6 +588,7 @@ function route() {
   if (page === "rankings") run(showRankings);
   if (page === "auto") run(() => showAuto(a, b, c));
   if (page === "settings") run(showSettings);
+  if (page === "network") run(showNetwork); else stopNetPoll();
 }
 const go = hash => { if (location.hash === "#" + hash) route(); else location.hash = hash; };
 document.addEventListener("click", e => {
@@ -734,37 +749,64 @@ async function showSettings() {
   $("st-folders").querySelectorAll("[data-open]").forEach(b => b.onclick = () => api("/api/open", { what: b.dataset.open }).catch(e => toast(e.message)));
   $("st-move").hidden = !s.can_move_data;
   renderMenuOptions();
-  showNetwork();
   $("st-about").innerHTML = [["Version", s.version], ["Graphics card", $("gpu").textContent || "none found"], ["Seasons", s.seasons.join(", ")],
     ["Matches processed", state.overview ? state.overview.matches : "–"]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
 }
-/* sharing matches with other teams: sign in, then two switches */
+/* Network page: sign in, then a dashboard, two switches and a sync button */
+let netPoll = 0;
+function stopNetPoll() { clearInterval(netPoll); netPoll = 0; }
+// Ask again every 2 s, but only while something is being waited for (the sign-in link, a sync) and this page is open.
+function pollNetwork(done, tries = 150) {
+  stopNetPoll();
+  netPoll = setInterval(async () => {
+    if (!$("network").classList.contains("on") || --tries < 0) return stopNetPoll();
+    const n = await api("/api/network").catch(() => null);
+    if (n && done(n)) { stopNetPoll(); showNetwork(); }
+  }, 2000);
+}
 async function showNetwork() {
-  const n = await api("/api/network").catch(() => ({ unavailable: true }));
-  const box = $("net-body");
-  if (n.unavailable) { $("net-state").textContent = ""; box.innerHTML = '<p class="dim">Not available in this copy of the app.</p>'; return; }
+  let seen = false; try { seen = localStorage.getItem("scout-net-intro") === "1"; } catch {}
+  if (!seen && !$("net-intro").open) {
+    $("net-intro").showModal();
+    $("net-intro-ok").onclick = () => { $("net-intro").close(); try { localStorage.setItem("scout-net-intro", "1"); } catch {} };
+  }
+  const [n, o] = await Promise.all([api("/api/network").catch(() => ({ unavailable: true })), api("/api/overview").catch(() => null)]);
+  const page = $("net-page"); $("net-now").hidden = true;
+  if (n.unavailable) { $("net-state").textContent = ""; page.innerHTML = '<div class="box s12"><div class="body"><p class="dim">Not available in this copy of the app.</p></div></div>'; return; }
   $("net-state").textContent = !n.signed_in ? "SIGNED OUT" : n.team_status === "approved" ? "ON" : "WAITING FOR APPROVAL";
-  const note = `<p class="dim" style="margin:0 0 8px">You share the tracking data (robot positions, team numbers, score as read, analytics). You do not share videos. Data comes with no guarantee of accuracy. Blue Alliance data is used under its terms.</p>`;
   if (!n.signed_in) {
-    box.innerHTML = note + `<div class="formrow"><input type="text" id="net-team" placeholder="Team number" aria-label="Team number" size="8"><input type="text" id="net-email" placeholder="you@example.com" aria-label="Email"></div>
-      <div class="formrow"><button id="net-mail">Email me a sign-in link</button><button id="net-google">Sign in with Google</button></div>
-      <p class="dim" style="margin:8px 0 0">Your team has to be approved before anything is shared with you. Sharing stays off until you turn it on.</p>`;
-    const start = async provider => {
-      try { const r = await api("/api/network", { action: "signin", team: $("net-team").value, email: $("net-email").value, provider });
-        if (r.open) window.open(r.open, "_blank"); else toast("Check your email for the sign-in link."); }
+    page.innerHTML = `<div class="box s12"><h2>Join the network</h2><div class="body">
+      <div class="formrow"><input type="text" id="net-team" placeholder="Team number" aria-label="Team number" size="8"><input type="text" id="net-email" placeholder="you@example.com" aria-label="Email"></div>
+      <div class="formrow"><button class="primary" id="net-mail">Email me a sign-in link</button><span class="dim" id="net-wait"></span></div>
+      <p class="dim" style="margin:8px 0 0">Your team has to be approved before anything is shared with you. Sharing stays off until you turn it on.</p></div></div>`;
+    $("net-mail").onclick = async () => {
+      try { await api("/api/network", { action: "signin", team: $("net-team").value, email: $("net-email").value });
+        $("net-wait").textContent = "Link sent. Click it in your email; this page updates by itself.";
+        pollNetwork(r => r.signed_in); }
       catch (e) { toast(e.message); } };
-    $("net-mail").onclick = () => start(""); $("net-google").onclick = () => start("google");
     return;
   }
+  const card = (label, value, sub) => `<div class="card" style="cursor:default"><small>${label}</small><strong>${value}</strong><em>${sub || "&nbsp;"}</em></div>`;
   const when = n.last_at ? new Date(n.last_at * 1000).toLocaleString() : "not yet";
-  box.innerHTML = note + `<dl class="kv"><dt>Account</dt><dd>${esc(n.email)} (team ${esc(n.team || "?")})</dd><dt>Team</dt><dd>${esc(n.team_status || "unknown")}</dd>
-    <dt>Last sync</dt><dd>${esc(when)}${n.pulled || n.pushed ? ` (got ${n.pulled}, sent ${n.pushed})` : ""}</dd>${n.outbox ? `<dt>Waiting to send</dt><dd>${n.outbox}</dd>` : ""}${n.error ? `<dt>Note</dt><dd>${esc(n.error)}</dd>` : ""}</dl>
-    <div class="menuopts"><label><input type="checkbox" id="net-sync" ${n.sync ? "checked" : ""}> Get matches other teams shared</label>
-    <label><input type="checkbox" id="net-share" ${n.share ? "checked" : ""}> Share my matches (results only, never video)</label></div>
-    <div class="formrow"><button id="net-now">Sync now</button><button id="net-out">Sign out</button></div>`;
-  const set = id => $(id).onchange = () => api("/api/network", { action: "set", net_sync: $("net-sync").checked, net_share: $("net-share").checked }).catch(e => toast(e.message));
+  page.innerHTML = `<div class="stats s12">
+      ${card("Matches saved", o ? o.matches : "–", "on this computer")}
+      ${card("Teams seen", o ? o.teams : "–", "in your matches")}
+      ${card("On the network", n.available, "matches from all teams")}
+      ${card("Received", n.got_total, "downloaded from others")}
+      ${card("Shared by you", n.sent_total, "uploaded")}
+      ${card("Waiting to send", n.outbox, n.outbox ? "sent at the next sync" : "nothing waiting")}
+    </div>
+    <div class="box s12"><h2>Your account</h2><div class="body">
+      <dl class="kv"><dt>Account</dt><dd>${esc(n.email)} (team ${esc(n.team || "?")})</dd><dt>Team</dt><dd>${esc(n.team_status || "unknown")}</dd>
+        <dt>Last sync</dt><dd>${esc(when)}${n.pulled || n.pushed ? ` (got ${n.pulled}, sent ${n.pushed})` : ""}</dd>${n.error ? `<dt>Note</dt><dd>${esc(n.error)}</dd>` : ""}</dl>
+      <div class="menuopts" style="margin-top:10px"><label><input type="checkbox" id="net-sync" ${n.sync ? "checked" : ""}> Get matches other teams shared</label>
+        <label><input type="checkbox" id="net-share" ${n.share ? "checked" : ""}> Share my matches (results only, never video)</label></div>
+      <div class="formrow"><button id="net-out">Sign out</button></div></div></div>`;
+  $("net-now").hidden = false;
+  const set = id => $(id).onchange = () => api("/api/network", { action: "set", net_sync: $("net-sync").checked, net_share: $("net-share").checked })
+    .then(() => pollNetwork(r => r.last_at > n.last_at, 30), e => toast(e.message));
   set("net-sync"); set("net-share");
-  $("net-now").onclick = () => api("/api/network", { action: "sync" }).then(() => toast("Syncing."), e => toast(e.message));
+  $("net-now").onclick = () => api("/api/network", { action: "sync" }).then(() => { toast("Syncing."); pollNetwork(r => r.last_at > n.last_at, 30); }, e => toast(e.message));
   $("net-out").onclick = () => api("/api/network", { action: "signout" }).then(showNetwork, e => toast(e.message));
 }
 const MENU = [["results", "Results"], ["teams", "Teams"], ["auto", "Autonomous"], ["rankings", "Rankings"]];     // the pages a team may hide
