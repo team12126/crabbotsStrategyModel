@@ -8,11 +8,16 @@ It reads docs/results/milestones.json, writes the PNG charts next to it, and ref
 blocks of results.md (the text between <!-- name:start --> and <!-- name:end -->). The text outside
 those blocks is written by hand.
 
+With --dark the same charts are drawn on black, ours in orange, into docs/results/dark/ (results.md is left alone):
+
+    python docs/results/make_results.py --dark
+
 To record a new milestone: add an entry to "timeline" in milestones.json, update the series the
 new result belongs to, run this script, and edit the headline table in results.md.
 """
 import json
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -29,6 +34,15 @@ OURS = "#257de0"      # this project
 BEFORE = "#b4b4b4"    # the same thing before the change
 COMP = "#f47230"      # the competitor's published figure
 AQUA = "#00b894"      # a second measure of ours (share named)
+DARK = "--dark" in sys.argv
+OUT = HERE
+NAME = "blue"         # the colour word the chart notes use for ours
+if DARK:              # black background, ours in orange; colours checked for contrast and colour-blind separation on black
+    INK, MUTED, GRID, SURFACE = "#f2f2f2", "#a0a0a0", "#262626", "#000000"
+    OURS, BEFORE, COMP, AQUA = "#e8702e", "#7a7a7a", "#3b8eea", "#22b48f"
+    NAME = "orange"
+    OUT = HERE / "dark"
+    OUT.mkdir(exist_ok=True)
 
 plt.rcParams.update({
     "font.size": 10, "axes.edgecolor": GRID, "axes.labelcolor": MUTED, "xtick.color": MUTED,
@@ -54,7 +68,7 @@ def header(fig, title, sub=None):
 
 
 def save(fig, name):
-    fig.savefig(HERE / name, dpi=150, bbox_inches="tight", facecolor=SURFACE)
+    fig.savefig(OUT / name, dpi=150, bbox_inches="tight", facecolor=SURFACE)
     plt.close(fig)
 
 
@@ -216,8 +230,35 @@ def chart_benchmark():
     axes[0].set_yticklabels([r["match"] for r in rows], fontsize=8.5)
     fig.tight_layout(w_pad=2)
     header(fig, "Never-seen matches without hand labels: newest run per match",
-           "grey dot = first run, blue dot = newest run (a hollow dot would mean a rerun is still going); axes start at 50%")
+           f"grey dot = first run, {NAME} dot = newest run (a hollow dot would mean a rerun is still going); axes start at 50%")
     save(fig, "benchmark.png")
+
+
+def chart_never_seen():
+    """The average and the median of the benchmark matches (never seen, no hand labels), newest run of each."""
+    import statistics
+
+    rows = DATA["benchmark"]
+    placed = [r["latest"][0] for r in rows]
+    named = [r["latest"][1] for r in rows]
+    fig, ax = plt.subplots(figsize=(6.6, 4.2))
+    width, gap = 0.34, 0.04
+    for i, values in enumerate((placed, named)):
+        for j, (stat, v) in enumerate((("Average", statistics.mean(values)), ("Median", statistics.median(values)))):
+            x = i + (j - 0.5) * (width + gap)
+            ax.bar(x, v, width=width, facecolor=OURS if j == 0 else SURFACE, edgecolor=OURS, linewidth=2,
+                   label=stat if i == 0 else None)
+            ax.text(x, v + 1.2, f"{v:.1f}%", ha="center", va="bottom", fontsize=11, fontweight="bold", color=INK)
+    ax.set_xticks([0, 1])
+    ax.set_xticklabels(["Robot-time placed\n(a robot shown at a position)", "Share of that time\nwith a team number"], fontsize=10)
+    ax.set_ylim(0, 124)
+    ax.set_yticks(range(0, 101, 20))
+    ax.set_yticklabels([f"{t}%" for t in range(0, 101, 20)])
+    style(ax)
+    ax.legend(frameon=False, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.0), labelcolor=INK, fontsize=9.5)
+    header(fig, f"{len(rows)} matches it had never seen",
+           "2026 events, no hand labels, newest run of each match; average and median over the matches")
+    save(fig, "never_seen.png")
 
 
 def chart_auton():
@@ -408,9 +449,11 @@ def replace_block(text, name, body):
 
 def main():
     for fn in (chart_detector, chart_reader, chart_setup, chart_calibration, chart_hand_main, chart_hand_visible,
-               chart_nine, chart_blind_four, chart_benchmark, chart_auton, chart_versus, chart_new_game):
+               chart_nine, chart_blind_four, chart_benchmark, chart_never_seen, chart_auton, chart_versus, chart_new_game):
         fn()
         print("chart", fn.__name__)
+    if DARK:
+        return
     path = ROOT / "results.md"
     text = path.read_text(encoding="utf-8")
     text = replace_block(text, "timeline", timeline_md())
